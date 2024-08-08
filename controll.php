@@ -86,6 +86,15 @@ class DockerUpriverServerBase
     {
         return new static();
     }
+    public function getRandomString($length = 40): string
+    {
+        $chars="qazwsxedcrfvtgbyhnujmikolp1234567890QAZWSXEDCRFVTGBYHNUJMIKLOP_";
+        $str="";
+        for($i=$length;$i>=0;$i--) {
+            $str.=substr($chars, random_int(0,strlen($chars)-1), 1);
+        }
+        return $str;
+    }
     protected function isContainerRunning(string $code): bool
     {
         $ret = $this->shellExec("docker compose ps --format json", false);
@@ -107,7 +116,7 @@ class DockerUpriverServerBase
         $iReturn=[];
         foreach ($ex as $e) {
             $varVal = explode("=", $e);
-            if(!empty($varVal)) {
+            if(!empty($varVal) && isset($varVal[1]) && isset($varVal[0])) {
                 $iReturn[$varVal[0]]=$varVal[1];
             }
         }
@@ -159,7 +168,7 @@ class DockerUpriverServerBase
         $pipes = [];
         $tmpLog=uniqid("tmp").".log";
         if($printToTempFile) {
-            $cmd="{$cmd} &> {$tmpLog}";
+            $cmd="{$cmd} 1> {$tmpLog} 2> {$tmpLog}";
         }
 //        $this->pushLog("CMD_DEBUG: {$cmd}");
         $process = proc_open($cmd, $descriptorspec, $pipes, $cwd, $env);
@@ -212,20 +221,15 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
             $dirsArr=[$dirsArr];
         }
         foreach ($dirsArr as $dir) {
-            mkdir($dir, $perm, true);
+            if(!is_dir($dir)) {
+                mkdir($dir, $perm, true);
+            } else {
+                chmod($dir, $perm);
+            }
             if($chown) {
                 $this->shellExec("chown {$chown} {$dir}");
             }
         }
-    }
-    public function getRandomString($length = 40)
-    {
-        $chars="qazwsxedcrfvtgbyhnujmikolp1234567890QAZWSXEDCRFVTGBYHNUJMIKLOP_";
-        $str="";
-        for($i=$length;$i>=0;$i--) {
-            $str.=substr($chars, random_int(0,strlen($chars)-1), 1);
-        }
-        return $str;
     }
     public function prepareEnv()
     {
@@ -260,7 +264,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
             $success=true;
         } else {
             $this->pushLog("Устанавливаю docker","green");
-            $ret=$this->shellExec("curl -sSL https://get.docker.com/ | sh");
+            $ret=$this->shellExec("curl -sSL https://get.docker.com/ | sh", false);
             if(!$ret->isOk()) {
                 $success=false;
             } else {
@@ -300,10 +304,9 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
     public function pullContainer($code): bool
     {
         $this->pushLog("Получаю контейнер {$code}");
-        $result = $this->shellExec("docker compose pull {$code}", false);
+        $result = $this->shellExec("docker compose pull {$code}", false, true);
         if(!$result->isOk()) {
-            echo file_get_contents("/tmp/pull.log");
-
+//            echo $result->getArrRetAsString();
             $this->pushLog($result->getArrRetAsString());
             $this->pushLog("Не получилось получить контейнер {$code}" , "red");
             return false;
@@ -329,7 +332,8 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 sleep(3);
                 $res=$this->shellExec('sudo docker compose exec mongo mongosh --eval "rs.status()"', false);
                 if(!$res->isOk()) {
-                    $res=$this->shellExec('sudo docker compose exec mongo mongosh --eval "rs.initiate({_id: \"upriver\",version: 1,members: [{ _id: 0, host : \"mongo:27017\" }]})" &> '."{$code}.log");
+                    $log="{$code}.log";
+                    $res=$this->shellExec('sudo docker compose exec mongo mongosh --eval "rs.initiate({_id: \"upriver\",version: 1,members: [{ _id: 0, host : \"mongo:27017\" }]})" 1> '.$log." 2> {$log}");
                     if($res->isOk()) {
                         $this->pushLog("Реплика инициирована для {$code}","green");
                     }
@@ -385,15 +389,15 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                     $env = $this->getEnvData();
                     $iniConf = str_replace("redis_password", $env["REDIS_PASSWORD"], $iniConf);
                     file_put_contents("data/php/php8/php.ini", $iniConf);
-                    if(!$this->isFile("data/php/php8/pools/www_pool.conf")) {
-                        $poolConf = file_get_contents("conf_for_copy/www_pool.conf");
-                        file_put_contents("data/php/php8/pools/www_pool.conf", $poolConf);
-                    }
-                    if(!$this->isFile("data/php/php8/crontabs/phpuser")) {
-                        $env=$this->getEnvData();
-                        touch("data/php/php8/crontabs/phpuser");
-                        $this->shellExec("chown {$env["PHP_USER"]}:systemd-timesync data/php/php8/crontabs/phpuser");
-                    }
+                }
+                if(!$this->isFile("data/php/php8/pools/www_pool.conf")) {
+                    $poolConf = file_get_contents("conf_for_copy/www_pool.conf");
+                    file_put_contents("data/php/php8/pools/www_pool.conf", $poolConf);
+                }
+                if(!$this->isFile("data/php/php8/crontabs/phpuser")) {
+                    $env=$this->getEnvData();
+                    touch("data/php/php8/crontabs/phpuser");
+                    $this->shellExec("chown {$env["PHP_USER"]}:systemd-timesync data/php/php8/crontabs/phpuser");
                 }
                 break;
             case "db":
@@ -448,12 +452,19 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 ]
             ],
             "nginx"=>[
-                "chown"=>"root:root",
-                "dirs"=>[
-                    "data/nginx/conf.d",
-                    "data/nginx/conf",
-                    "data/vhosts",
-                ]
+                [
+                    "chown"=>"root:root",
+                    "dirs"=>[
+                        "data/nginx/conf.d",
+                        "data/nginx/conf",
+                    ]
+                ],
+                [
+                    "chown"=>"{$env["PHP_USER"]}:{$env["PHP_GROUP"]}",
+                    "dirs"=>[
+                        "data/vhosts",
+                    ]
+                ],
             ],
             "certbot"=>[
                 "chown"=>"root:root",
@@ -474,7 +485,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                     "chown"=>"{$env["PHP_USER"]}:systemd-timesync",
                     "chmod"=>"",
                     "dirs"=>[
-                        "data/php/php8/crontab",
+                        "data/php/php8/crontabs",
                     ]
                 ]
             ],
@@ -514,7 +525,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
     {
         $log="build_{$code}.log";
         $this->pushLog("Начинаю сборку {$code}. Лог файл: {$log}");
-        $ret=$this->shellExec("docker compose build {$code} &> {$log}");
+        $ret=$this->shellExec("docker compose build {$code} 1> {$log} 2> {$log}");
         if($ret->isOk()) {
             $this->pushLog("Контейнер {$code} собран", "green");
             unlink($log);
@@ -623,6 +634,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
 //        print_r($this->shellExec("cat only_root.txt"));
     }
 }
+
 class DockerUpriverServer extends DockerUpriverServerBase
 {
     static function create(): static
@@ -632,8 +644,11 @@ class DockerUpriverServer extends DockerUpriverServerBase
 
     public function run(): void
     {
-        $res = $this->shellExec('echo $UID', false);
+        $res = $this->shellExec('id -u', false);
         $uid = $res->getLastLine();
+        if($uid != 0) {
+            $this->pushLog("ID текущего пользователя: {$uid}. Привет!", "green");
+        }
         if($uid != 0) {
             $this->shellExec("sudo ./controll.php {$uid} ".implode(" ", $this->args));
             die();
@@ -647,12 +662,16 @@ class DockerUpriverServer extends DockerUpriverServerBase
             }
         }
 
+
         $app=null;
         $checkArg=$this->args[0];
         if(preg_match("#^php.*#i", $checkArg)) {
             $checkArg = "php";
         }
         switch ($checkArg) {
+            case "db":
+                $app=DockerUpriverServerMysql::create();
+                break;
             case "php":
                 $app=DockerUpriverServerPhp::create();
                 break;
@@ -720,35 +739,6 @@ class DockerUpriverServerHelp extends DockerUpriverServerBase {
         $this->pushLog($this->addDelimiter("notify discord setup",  "настроить уведомления в discord"));
         $this->pushLog($this->addDelimiter("notify test",  "отправить тестовое уведомление"));
 
-        /*
-         *
-         *   echo -e "${WHITE}notify${END}"
-           echo -e "${GREEN}notify test${END} \t\tr send test notification"
-           echo -e "${GREEN}notify telegram setup${END} \t setup telegram"
-           echo -e "${GREEN}notify discord setup${END} \t setup discord"
-         *   echo -e "${WHITE}backup${END}"
-           echo -e "${GREEN}backup init${END} \t\t init backup repo"
-           echo -e "${GREEN}backup versions${END} \t show backup versions"
-           echo -e "${GREEN}backup systemd install${END} \t\t install backup systemd service"
-           echo -e "${GREEN}backup backup${END} \t\t backup all"
-           echo -e "${GREEN}backup snapshots${END} \t show backup snapshots"
-           echo -e "${GREEN}backup restore all${END} \t restore all"
-           echo -e "${GREEN}backup restore configs${END} \t restore configs"
-           echo -e "${GREEN}backup restore vhosts${END} \t restore vhosts"
-           echo -e "${GREEN}backup restore db${END} \t restore db"
-         */
-
-//        $this->pushLog("systemd","green");
-//        $this->pushLog($this->addDelimiter("certbot install",  "установить systemd сервис для автоматического запуска все сертификаты"));
-//        $this->pushLog($this->addDelimiter("systemd remove",  "обновить все сертификаты"));
-
-        /*
-         *   echo -e "${GREEN}db restart${END} \t\t restart percona mysql server"
-           echo -e "${GREEN}db console${END} \t\t open mysql console"
-           echo -e "${GREEN}db db add [name]${END} \t\t add db"
-           echo -e "${GREEN}db user add [user] [db_name]${END}  add user and permissions to db"
-           echo -e "${GREEN}db user drop [user]${END} \t\t drop db user"
-         */
     }
 }
 class DockerUpriverServerNginx extends DockerUpriverServerBase {
@@ -831,6 +821,118 @@ class DockerUpriverServerPhp extends DockerUpriverServerBase {
                    break;
            }
        }
+    }
+}
+
+class DockerUpriverServerMysql extends DockerUpriverServerBase
+{
+    private function mysqlQuery($query)
+    {
+        $env=$this->getEnvData();
+        $ret = $this->shellExec("docker compose exec db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} -e \"{$query}\" ", false, true);
+        if($ret->isOk()) {
+            if(strpos($ret->getArrRetAsString(), "ERROR")!==false) {
+                $ret->setExitCode(1);
+            }
+        }
+        return $ret;
+    }
+    public function run()
+    {
+        if(count($this->args) <= 1) {
+            $this->pushLog("Нечего делать");
+            return;
+        }
+        if (!empty($this->args[0])) {
+            if (!$this->isContainerRunning($this->args[0])) {
+                $this->pushLog("Контейнер не запущен", "red");
+            }
+            switch ($this->args[1]) {
+                case "user":
+                    if(($this->args[2]??"") === "drop") {
+                        if(!empty($this->args[3])) {
+                            $userName = $this->args[3];
+                            $res = $this->mysqlQuery("DROP USER '{$userName}'@'%'");
+                            if($res->isOk()) {
+                                $this->pushLog("Пользователь успешно удален","green");
+                            } else {
+                                $this->pushLog($res->getArrRetAsString());
+                                $this->pushLog("Не получилось удалить пользователя.","red");
+                            }
+                        }
+                    }
+                    if(($this->args[2]??"") === "add") {
+                        if(!empty($this->args[3])) {
+                            $userName=$this->args[3];
+                            $dataBase=$this->args[4] ?? false;
+                            $password=$this->args[5] ?? $this->getRandomString();
+                            if($userName && $dataBase) {
+                                $res=$this->mysqlQuery("CREATE USER '{$userName}'@'%' IDENTIFIED WITH mysql_native_password BY '{$password}'");
+                                if($res->isOk()) {
+                                    $res = $this->mysqlQuery("GRANT SELECT, INSERT, UPDATE, REFERENCES, DELETE, CREATE, DROP, ALTER, INDEX, TRIGGER, CREATE VIEW, SHOW VIEW, EXECUTE, ALTER ROUTINE, CREATE ROUTINE, LOCK TABLES ON \`{$dataBase}\`.* TO '{$userName}'@'%'");
+                                    if($res->isOk()) {
+                                        $this->pushLog("Пользовател [{$userName}] создан с паролем: {$password}","green");
+                                    } else {
+                                        $this->pushLog("Не получилось выдать пользователю [{$userName}] права на базу [{$dataBase}].","red");
+                                    }
+                                } else {
+                                    $this->pushLog($res->getArrRetAsString());
+                                    $this->pushLog("Не получилось создать пользователя.","red");
+                                }
+                            }
+                            if(!empty($this->args[4])) {
+                                $dataBase=$this->args[4];
+                                if(!empty($this->args[4])) {
+
+                                }
+                            }
+                        }
+                    }
+                    //CREATE USER '$4'@'%' IDENTIFIED WITH mysql_native_password BY '${pass}'
+                    break;
+                case "db":
+                    if($this->args[2]??"" === "add") {
+                        if(!empty($this->args[3])) {
+                            $this->pushLog("Создаю базу данных [{$this->args[3]}]");
+                            $ret=$this->mysqlQuery("CREATE DATABASE \"{$this->args[3]}\" CHARACTER SET utf8mb4 COLLATE 'utf8mb4_general_ci'");
+                            if(strpos($ret->getArrRetAsString(), "ERROR") !== false) {
+                                $this->pushLog("Не удалось создать базу данных", "red");
+                            } else {
+                                $this->pushLog("Операция выполнена успешно", "green");
+                            }
+                        }
+                    }
+                break;
+                case "console":
+                    $env=$this->getEnvData();
+                    $this->shellExec("docker compose exec --no-TTY {$this->args[0]} mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} -e \"SELECT USER();\" ");
+//                    $this->pushLog("docker compose exec {$this->args[0]} mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]}");
+//                    $ret=$this->shellExec("mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]}",true, true);
+//                    echo "mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]}";
+//                    $ret=$this->shellExec("ssh -T vallefor@test.upriver.ru", false, true);
+//                    echo $ret->getArrRetAsString();
+//                    echo $ret->getArrRetAsString();
+//                    echo $handle;
+//                    while($read = fread($handle, 10)) {
+//                        echo $read;
+//                    }
+                    break;
+                case "restart":
+                    $this->pushLog("Перезапускаю db");
+                    $res=$this->shellExec("docker compose restart {$this->args[0]}");
+                    if($res->isOk()) {
+                        sleep(3);
+                        if($this->isContainerRunning($this->args[0])) {
+                            $this->pushLog("Успех!", "green");
+                        } else {
+                            $this->pushLog("Команда выполнилось успешно, но похоже контейнер не запустился", "red");
+                        }
+                    } else {
+                        $this->pushLog("Не получилось", "red");
+                    }
+                    break;
+            }
+        }
     }
 }
 
