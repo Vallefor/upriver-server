@@ -1,0 +1,6 @@
+FROM elasticsearch:7.11.1
+
+RUN mkdir -p /usr/share/elasticsearch/config/hunspell/ru
+RUN cd /usr/share/elasticsearch/config/hunspell/ru && \
+        curl -LJO https://raw.githubusercontent.com/elastic/hunspell/master/dicts/ru/ru.aff && \
+        curl -LJO https://raw.githubusercontent.com/elastic/hunspell/master/dicts/ru/ru.dic

@@ -1,0 +1,14 @@
+FROM certbot/certbot
+RUN pip3 install --upgrade pip
+RUN pip3 install certbot-dns-cloudflare
+RUN pip3 install certbot-dns-cloudxns
+RUN pip3 install certbot-dns-digitalocean
+RUN pip3 install certbot-dns-dnsimple
+RUN pip3 install certbot-dns-dnsmadeeasy
+RUN pip3 install certbot-dns-google
+RUN pip3 install certbot-dns-linode
+RUN pip3 install certbot-dns-luadns
+RUN pip3 install certbot-dns-nsone
+RUN pip3 install certbot-dns-ovh
+RUN pip3 install certbot-dns-rfc2136
+RUN pip3 install certbot-dns-route53

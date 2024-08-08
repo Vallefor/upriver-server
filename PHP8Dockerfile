@@ -1,0 +1,100 @@
+FROM php:8.2-fpm-bookworm
+RUN apt-get update && apt-get install -y \
+        libfreetype6-dev \
+        libjpeg62-turbo-dev \
+        libpng-dev \
+        cron \
+        optipng \
+        jpegoptim \
+        pngquant \
+        webp \
+        build-essential autoconf pkg-config nasm libtool make cmake libgmp-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    && docker-php-ext-install -j$(nproc) gd \
+    && docker-php-ext-install -j$(nproc) exif
+
+RUN docker-php-ext-install mysqli
+RUN docker-php-ext-install gmp
+RUN docker-php-ext-enable mysqli
+RUN docker-php-ext-install opcache
+RUN docker-php-ext-install bcmath
+RUN docker-php-ext-install calendar
+
+RUN apt-get install -y libzip-dev libheif1 libheif-dev libaom3 libwebp7 libwebp-dev ffmpeg --no-install-recommends
+RUN apt-get install -y libmagickwand-dev libmemcached-dev libzip-dev zlib1g-dev libssl-dev --no-install-recommends
+#RUN pecl install imagick && docker-php-ext-enable imagick
+COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
+RUN install-php-extensions imagick/imagick@master
+
+RUN pecl install memcached && docker-php-ext-enable memcached
+RUN pecl install zip && docker-php-ext-enable zip
+RUN pecl install igbinary && docker-php-ext-enable igbinary
+RUN pecl channel-update pecl.php.net
+RUN pecl bundle redis && cd /var/www/html/redis && phpize && ./configure --enable-redis-igbinary && make && make install && docker-php-ext-enable redis
+RUN apt-get install -y libssl-dev
+RUN pecl bundle swoole && cd /var/www/html/swoole && phpize && ./configure --enable-openssl && make && make install && docker-php-ext-enable swoole
+RUN docker-php-ext-install sockets
+#RUN pecl install rdkafka && docker-php-ext-enable rdkafka
+
+
+
+#jpeg recompress
+RUN apt-get update && apt-get install -y git
+RUN apt-get install -y build-essential autoconf pkg-config nasm libtool
+RUN git clone https://github.com/mozilla/mozjpeg.git \
+    && cd mozjpeg \
+    && mkdir build && cd build \
+    && cmake -G"Unix Makefiles" -DWITH_JPEG8=1 ../ \
+    && make \
+    && make install \
+    && cd ../..
+# RUN git clone https://github.com/danielgtaylor/jpeg-archive.git \
+RUN git clone https://github.com/sourcejedi/jpeg-archive.git \
+    && cd jpeg-archive \
+    && git checkout extern \
+    && make CC=gcc-12 && make install \
+    && rm -rf mozjpeg \
+    && rm -rf jpeg-archive
+
+
+#crontab
+RUN useradd -ms /bin/bash ${PHP_USER} phpuser
+RUN usermod -a -G crontab phpuser
+
+RUN touch /var/run/crond.pid
+RUN chmod 744 /var/run/crond.pid && chown phpuser:crontab /var/run/crond.pid
+RUN touch /home/phpuser/cron.txt && chown phpuser:phpuser /home/phpuser/cron.txt
+RUN crontab -u phpuser /home/phpuser/cron.txt
+RUN chmod gu+rw /var/run && chmod gu+s /usr/sbin/cron
+
+RUN chgrp crontab /usr/bin/crontab \
+    && chmod g+s /usr/bin/crontab \
+    && chown -R phpuser:crontab /var/spool/cron \
+    && chmod 4774 -R /var/spool/cron \
+    && chmod -R g+s /var/spool/cron
+
+RUN mkfifo --mode 0666 /var/log/cron.log
+
+COPY ./conf_for_copy/phpentrypoint.sh /
+RUN chmod +x /phpentrypoint.sh
+
+RUN php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');"
+RUN php composer-setup.php --install-dir=/bin --filename=composer
+RUN php -r "unlink('composer-setup.php');"
+
+#RUN docker-php-ext-install ssh2
+RUN apt-get -y install libssh2-1-dev
+RUN pecl install ssh2-1.3.1 && docker-php-ext-enable ssh2
+
+RUN docker-php-ext-install pcntl
+RUN apt-get install -y libicu-dev && docker-php-ext-install intl
+RUN pecl install mongodb
+RUN docker-php-ext-enable mongodb
+RUN apt-get update && apt-get install -y ffmpeg
+RUN apt-get install -y libpng-dev
+
+RUN apt-get clean
+
+USER ${PHP_USER}
+
+ENTRYPOINT /phpentrypoint.sh

@@ -1,0 +1,24 @@
+x-logging:
+  &default-logging
+  driver: "json-file"
+  options:
+    max-size: "100m"
+    max-file: "5"
+    tag: "#VAR:HOST#/{{.Name}}"
+
+services:
+  php8:
+    user: ${PHP_USER}:${PHP_GROUP}
+    restart: unless-stopped
+    build:
+      context: ./
+      dockerfile: ./PHP8Dockerfile
+    environment:
+      PHP_USER: ${PHP_USER}
+    logging: *default-logging
+    volumes:
+      - ./data/vhosts:/vhosts:rw
+      - ./data/php/php8/php.ini:/usr/local/etc/php/php.ini:ro
+      - ./data/php/php8/pools:/usr/local/etc/php-fpm.d:ro
+      - ./data/php/php8/crontabs:/var/spool/cron/crontabs:rw
+      - ./data/.ssh:/home/phpuser/.ssh:rw
