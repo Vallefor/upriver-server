@@ -30,18 +30,31 @@ cd upriver-server
 Как правило при первом развертывании нам нужно собрать контейнеры, получить сертификаты и настроить бекапы
 ### Подготовка и запуск
 ```shell
-./control.php prepare # подготавливаем
-./control.php up # запускаем
+# подготавливаем (процесс может занять минут 20-40)
+./control.php prepare
+
+# запускаем
+./control.php up 
 ```
 ### Создание mysql базы 
 ```shell
-./controll.php db db add host1 # создаем базу данных
-./controll.php db user add host1_user host1 # создаем юзера для базы данных
+# создаем базу данных
+./controll.php db db add host1
+
+# создаем юзера для базы данных 
+./controll.php db user add host1_user host1 
 ```
 ### Создание виртуального хоста для nginx и получение сертификата
 ```shell
+# создаем виртуальный хост, по http уже будет работать
 mkdir data/vhosts/host1.example.com
-./control.php certbot setup_cloudflare # подготавливаем конфиг setup_cloudflare (по желанию)
-./control.php certbot add_cloudflare host1.example.com www.host1.example.com # Получаем ssl сертификаты через cloudflare плагин
-./control.php certbot add host1.example.com www.host1.example.com # Получаем ssl сертификаты без cloudflare плагина
+
+# подготавливаем конфиг setup_cloudflare (по желанию)
+./control.php certbot setup_cloudflare
+
+# Получаем ssl сертификаты через cloudflare плагин 
+./control.php certbot add_cloudflare host1.example.com www.host1.example.com
+
+# Получаем ssl сертификаты без cloudflare плагина
+./control.php certbot add host1.example.com www.host1.example.com 
 ```
