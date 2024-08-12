@@ -904,13 +904,42 @@ class DockerUpriverServerNotify extends DockerUpriverServerBase
         }
     }
     private $discordWebhook="";
+    public function sendNotificationOncePer(string $modifier, string $code, string $str): void
+    {
+        $date = new DateTime();
+        $jsonFile = "notifier.json";
+        if (!$this->isFile($jsonFile)) {
+            $json = [
+                $code => $date->format("Y-m-d H:i:s")
+            ];
+            file_put_contents($jsonFile, json_encode($json, JSON_PRETTY_PRINT));
+            $this->sendNotification($str);
+        } else {
+            $json = json_decode(file_get_contents($jsonFile), true);
+            $last = !empty($json[$code]) ? $json[$code] : false;
+            if (!$last) {
+                $json[$code] = (new DateTime())->format("Y-m-d H:i:s");
+                $this->sendNotification($str);
+            } else {
+                $lastDate = new DateTime($last);
+                $lastDate->modify("+{$modifier}");
+
+                if ($lastDate < (new DateTime())) {
+                    $json[$code] = (new DateTime())->format("Y-m-d H:i:s");
+                    $this->sendNotification($str);
+                }
+            }
+            file_put_contents($jsonFile, json_encode($json, JSON_PRETTY_PRINT));
+        }
+    }
     public function sendNotification(string $message): bool
     {
+        $env=$this->getEnvData();
         $resp = CurlRequest::create()
             ->setUrl($this->getDiscordWebhook())
             ->setMethod("POST")
             ->setJsonBody([
-                "content"=>$message
+                "content"=>"[{$env["INSTANCE_NAME"]}] ".$message
             ])
             ->callResponse();
 
@@ -928,6 +957,7 @@ class DockerUpriverServerNotify extends DockerUpriverServerBase
         if (!empty($this->args[0])) {
             switch ($this->args[1]) {
                 case "test":
+                    $this->sendNotification("Тест! Если сообщение пришло, занчит все настроено правильно.");
                     break;
                 case "discord":
                     if ($this->args[2] === "setup") {
@@ -999,6 +1029,19 @@ class DockerUpriverServer extends DockerUpriverServerBase
             $checkArg = "php";
         }
         switch ($checkArg) {
+            case "service":
+                if($this->args[1]??"" === "restart") {
+                    if(!empty($this->args[2])) {
+                        $this->shellExec("docker compose up -d --no-deps --force-recreate {$this->args[2]}");
+                    }
+                }
+
+                return;
+                break;
+            case "ps":
+                $this->shellExec("docker compose ps");
+                return;
+                break;
             case "down":
                 $this->shellExec("docker compose --profile main down");
                 return;
@@ -1291,6 +1334,15 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
 
     private $maxIncrBackups=3;
     private string $hbDir="data/hb_cache";
+    private DockerUpriverServerNotify $notifier;
+    public function __construct()
+    {
+        $this->notifier=DockerUpriverServerNotify::create();
+    }
+    public function sendNotification(string $str)
+    {
+        $this->notifier->sendNotification($str);
+    }
     private function initYandex()
     {
         $this->pushLog("Yandex!");
@@ -1858,6 +1910,34 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                 case "versions":
                     $this->shellExec("./hb versions -c {$this->hbDir}");
                     break;
+                case "mongo":
+                    if(($this->args[2]??"") === "restore") {
+                        $version=$this->args[3] ?? "";
+                        $addVer=$version?" -r {$version}":"";
+
+                        $this->shellExec("rm -rf data/backup/db/mongo/*");
+
+                        $preparer=DockerUpriverServerPreparer::create();
+                        $preparer->prepareDirs("mongo");
+                        $preparer->prepareConfigs("mongo");
+
+                        $res=$this->shellExec("yes | ./hb get -c {$this->hbDir} {$addVer} --orig ".__DIR__."/data/backup/db/mongo", false, true);
+
+                        if($res->isOk()) {
+                            if($this->isContainerRunning("mongo")) {
+                                $res = $this->pushLog("docker compose stop mongo");
+                            }
+                            $res = $this->shellExec("docker compose up -d --no-deps mongo");
+                            if ($res->isOk()) {
+                                sleep(10);
+                                $this->shellExec("docker compose exec mongo mongorestore --oplogReplay /backup");
+                            }
+                        } else {
+                            $this->pushLog($res->getArrRetAsString());
+                            $this->pushLog("Файлы резервной копии mongo загрузить не удалось","red");
+                        }
+                    }
+                    break;
                 case "disaster_restore":
                     passthru("./control.php {$this->getUserId()} backup restore db");
                     $preparer=DockerUpriverServerPreparer::create();
@@ -1964,6 +2044,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                 case "backup":
                     $ret=$this->checkIsReady();
                     if(!$ret) {
+                        $this->sendNotification("Резервное не настроено, но почему-то запущено. Уведомляю на всякий случай.");
                         $this->pushLog("Резервное копирование не настроено", "red");
                         return;
                     }
@@ -1971,22 +2052,26 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
 
                     $ret=$this->mysqlBackup();
                     if(!$ret) {
+                        $this->sendNotification("Резервное копирование mysql завершилось с ошибкой");
                         $this->pushLog("Резервное копирование mysql завершилось с ошибкой","red");
                         return;
                     }
 
                     $ret=$this->mongoDbBackup();
                     if(!$ret) {
+                        $this->sendNotification("Резервное копирование mongo завершилось с ошибкой");
                         $this->pushLog("Резервное копирование mongo завершилось с ошибкой","red");
                         return;
                     }
 
                     $ret=$this->filesBackup();
                     if(!$ret) {
+                        $this->sendNotification("Резервное копирование файлов завершилось с ошибкой");
                         $this->pushLog("Резервное копирование файлов завершилось с ошибкой","red");
                         return;
                     }
 
+                    $this->notifier->sendNotificationOncePer("7 days", "backup","Резервное копирование завершено");
                     $this->pushLog("Резервное копирование завершено","green");
 
                     break;
