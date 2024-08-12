@@ -517,7 +517,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
         if(!$this->isFile(".env")) {
             $this->pushLog("Создаю .env файл", "green");
             $ret=$this->shellExec("hostname");
-            $hostname=trim($ret->getArrRetAsString());
+            $hostname=trim($ret->getArrRetAsString(), false);
             $strtr=[
                 "db_password"=>$this->getRandomString(),
                 "redis_password"=>$this->getRandomString(),
