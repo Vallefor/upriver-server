@@ -861,7 +861,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 }
             }
         }
-        $this->shellExec("docker compose --profile main down");
+        $this->shellExec("docker compose --profile main down", false);
 //        $this->shellExec("docker compose stop {$code}", false);
         return false;
     }
