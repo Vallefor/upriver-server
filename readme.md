@@ -1,16 +1,21 @@
 # Начало
+Выполняем от root
+```shell
+# создаем юзера
+adduser vallefor 
+
+# добавляем его в sudo группу
+usermod -a -G sudo vallefor 
 ```
-adduser vallefor # создаем юзера
-usermod -a -G sudo vallefor # добавляем его в sudo группу
-```
+Логинимся под созданным пользователем
 ## Зависимости
-```
-apt install sudo curl php php-mbstring php-curl fuse mariadb-client ncdu htop git
+```shell
+sudo apt install sudo curl php php-mbstring php-curl fuse mariadb-client ncdu htop git
 ```
 ## zsh
 По желанию. Можно не ставить.
 ```shell
-apt install zsh
+sudo apt install zsh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
 ```
 
@@ -58,3 +63,14 @@ mkdir data/vhosts/host1.example.com
 # Получаем ssl сертификаты без cloudflare плагина
 ./control.php certbot add host1.example.com www.host1.example.com 
 ```
+
+### Настраиваем резервное копирование
+```shell
+# Добавляем удаленное хранилище
+# Пока поддерживается только yandex cloud
+./controll.php backup add_destination
+
+# Делаем первый бекап и смотрим, чтоб не было ошибок
+./controll.php backup backup 
+```
+После первого бекапа - создается файл `disaster_restore.php` - он будет необходим для восстановления бекапа, если умер жесткий диск (либо вы просто переезжаете на другой сервер)
