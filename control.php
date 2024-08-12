@@ -853,7 +853,8 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                             $this->pushLog("Не могу декодировать JSON: {$json}");
                         } else {
                             if($decoded["Service"] === $code) {
-                            $this->pushLog("Получен State {$json["State"]}");
+                                $this->pushLog("Получен State {$json["State"]}");
+                            }
 
                         }
                     }
