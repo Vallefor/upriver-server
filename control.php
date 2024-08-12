@@ -1,0 +1,2112 @@
+#!/usr/bin/env php
+<?php
+ini_set("display_errors", 1);
+
+class CurlResponse
+{
+    private array $responceArr=[];
+    static function create(array $arr)
+    {
+        $me=new static();
+        return $me->setResponseArr($arr);
+    }
+    public function getBodyAsString():string
+    {
+        return $this->responceArr["body"];
+    }
+    public function getBodyAsJson():array
+    {
+        return json_decode($this->responceArr["body"], true);
+    }
+    public function isOk()
+    {
+        $code=$this->responceArr["info"]["http_code"];
+        if($code>=200 && $code < 300) {
+            return true;
+        }
+        return false;
+    }
+    public function setResponseArr(array $arr): static
+    {
+        $this->responceArr=$arr;
+        return $this;
+    }
+
+    public function getResponceArr(): array
+    {
+        return $this->responceArr;
+    }
+}
+class CurlRequest
+{
+	private $curl;
+	private $curlInfo;
+	private $curlOpts=[];
+	private $lastHeaders=[];
+	private $lastCall=[];
+	function setUrl($url)
+	{
+		$this->curlOpts[CURLOPT_URL]=$url;
+		return $this;
+	}
+	function useCookies($cookieFile=false)
+	{
+		if(!$cookieFile) {
+			$cookieFile=tempnam(sys_get_temp_dir(), "curlCookie");
+		}
+		$this->curlOpts[CURLOPT_COOKIESESSION]=true;
+		$this->curlOpts[CURLOPT_COOKIEJAR]=$cookieFile;
+		$this->curlOpts[CURLOPT_COOKIEFILE]=$cookieFile;
+		return $this;
+
+	}
+	function addHeaders($headers)
+	{
+		if(!empty($this->curlOpts[CURLOPT_HTTPHEADER])) {
+			$this->curlOpts[CURLOPT_HTTPHEADER]=array_merge($this->curlOpts[CURLOPT_HTTPHEADER], $headers);
+		} else {
+			$this->curlOpts[CURLOPT_HTTPHEADER]=$headers;
+		}
+		return $this;
+	}
+	function setHeaders($headers)
+	{
+		$this->curlOpts[CURLOPT_HTTPHEADER]=$headers;
+		return $this;
+	}
+	function setBasicAuth($login,$pass)
+	{
+		$this->curlOpts[CURLOPT_USERPWD]="{$login}:{$pass}";
+		return $this;
+	}
+	function setMethod($method)
+	{
+		$this->curlOpts[CURLOPT_CUSTOMREQUEST]=$method;
+		if($method === "HEAD") {
+			$this->curlOpts[CURLOPT_NOBODY]=true;
+		}
+		return $this;
+	}
+	function getMethod()
+	{
+		return $this->curlOpts[CURLOPT_CUSTOMREQUEST];
+	}
+	function setJsonBody(array $arr)
+	{
+		$json=json_encode($arr);
+		$this->curlOpts[CURLOPT_POSTFIELDS]=$json;
+		$this->addHeaders(["Content-Type: application/json"]);
+		return $this;
+	}
+	function setBody($body)
+	{
+		if($body) {
+			if(is_resource($body)) {
+				$this->curlOpts[CURLOPT_INFILE] = $body;
+				$this->curlOpts[CURLOPT_PUT] = true;
+				$this->curlOpts[CURLOPT_UPLOAD] = true;
+				$this->curlOpts[CURLOPT_INFILESIZE] = fstat($body)["size"];
+			} else {
+				$this->curlOpts[CURLOPT_POSTFIELDS] = $body;
+			}
+		}
+		return $this;
+	}
+	function followLocation()
+	{
+		$this->curlOpts[CURLOPT_FOLLOWLOCATION] = true;
+		return $this;
+	}
+	function getLastCallResult()
+	{
+		return $this->lastCall;
+	}
+	function getCurlOpts()
+	{
+		return $this->curlOpts;
+	}
+	private function getCurl()
+	{
+		$curl=curl_init();
+		if(!isset($this->curlOpts[CURLOPT_RETURNTRANSFER])) {
+			$this->curlOpts[CURLOPT_RETURNTRANSFER] = true;
+		}
+		if(!isset($this->curlOpts[CURLOPT_HEADER])) {
+			$this->curlOpts[CURLOPT_HEADER] = true;
+		}
+//		print_r($this->curlOpts);
+		curl_setopt_array($curl,$this->curlOpts);
+		return $curl;
+	}
+	function parseHeader($header)
+	{
+		$parsed = array_map(function($x) {
+			return array_map("trim", explode(":", $x, 2));
+		}, array_filter(array_map("trim", explode("\n", $header))));
+		$trulyParsed=[];
+		foreach ($parsed as $val) {
+			$trulyParsed[strtolower($val[0])]=!empty($val[1])?$val[1]:"";
+		}
+		return $trulyParsed;
+	}
+	function curlHeaderOut()
+	{
+		$this->curlOpts[CURLINFO_HEADER_OUT]=true;
+		return $this;
+	}
+	function callResponse()
+    {
+        return CurlResponse::create($this->call());
+    }
+	function call()
+	{
+		if(!empty($this->curlOpts[CURLOPT_INFILE])) {
+			if(is_resource($this->curlOpts[CURLOPT_INFILE])) {
+				if(!$this->curlOpts[CURLOPT_INFILESIZE]) {
+					if(stream_get_meta_data($this->curlOpts[CURLOPT_INFILE])["uri"]) {
+						$headers=\Eva\CurlRequest::create()
+							->setUrl(stream_get_meta_data($this->curlOpts[CURLOPT_INFILE])["uri"])
+							->setMethod("GET")
+							->callHeaders();
+						$size=0;
+						foreach ($headers as $ind=>$val) {
+							if($ind == "content-length") {
+								$size=$val;
+								break;
+							}
+						}
+						if($size) {
+							$this->curlOpts[CURLOPT_INFILESIZE]=$size;
+						}
+					}
+				}
+			}
+		}
+		$curl=$this->getCurl();
+		$response=curl_exec($curl);
+		$info=curl_getinfo($curl);
+		curl_close($curl);
+
+		$headersStr=substr($response, 0, $info["header_size"]);
+		$this->lastHeaders = $this->parseHeader($headersStr);
+		$body = substr($response, $info["header_size"]);
+		$callReturn=[
+			"body"=>$body,
+			"headers"=>$this->lastHeaders,
+			"headers_str"=>$headersStr,
+			"info"=>$info,
+		];
+		$this->lastCall=$callReturn;
+		return $callReturn;
+	}
+	function callBody()
+	{
+		return $this->call()["body"];
+	}
+	function callHeaders()
+	{
+		$this->curlOpts[CURLOPT_NOBODY]=true;
+		$this->call();
+		return $this->lastHeaders;
+	}
+	function curlSetOpt($opt,$val)
+	{
+		$this->curlOpts[$opt]=$val;
+		return $this;
+	}
+	function downloadTo($file)
+	{
+		$fp = fopen($file, 'w+');
+		$this->curlOpts[CURLOPT_RETURNTRANSFER] = false;
+		$this->curlOpts[CURLOPT_HEADER] = false;
+		$this->curlOpts[CURLOPT_FILE] = $fp;
+		$ret=$this->call();
+	}
+	static function create()
+	{
+		return new static();
+	}
+}
+class DockerUpriverServerShellResult
+{
+    protected $arrRet=[];
+    protected string $cmd="";
+    protected int|null $exitCode=null;
+
+    static function create(string $cmd): static
+    {
+        $me = new static();
+        return $me->setCmd($cmd);
+    }
+    public function isRetContents(string $needle): array
+    {
+        $impl=$this->getArrRetAsString();
+        return strpos($impl, $needle)!==false;
+    }
+    public function getLastLine(): ?string
+    {
+        if(!empty($this->arrRet)) {
+            return trim($this->arrRet[count($this->arrRet)-1]);
+        }
+        return null;
+    }
+    public function getArrRetAsString($glue=PHP_EOL): string
+    {
+        return trim(implode($glue, $this->arrRet));
+    }
+    public function getArrRet(): array
+    {
+        return $this->arrRet;
+    }
+
+    public function pushArrRet(string $arrRet): static
+    {
+        $this->arrRet[]=$arrRet;
+        $ex = array_values(array_filter(explode(PHP_EOL, $arrRet)));
+
+        foreach ($ex as $e) {
+            $this->arrRet[] = $e;
+        }
+
+        return $this;
+    }
+    public function setArrRet(array $arrRet): static
+    {
+        $this->arrRet = $arrRet;
+        return $this;
+    }
+
+    public function isOk(): bool
+    {
+        return $this->getExitCode() === 0;
+    }
+    public function getExitCode(): ?int
+    {
+        return $this->exitCode;
+    }
+
+    public function setExitCode(?int $exitCode): static
+    {
+        $this->exitCode = $exitCode;
+        return $this;
+    }
+
+    public function getCmd(): string
+    {
+        return $this->cmd;
+    }
+
+    public function setCmd(string $cmd): static
+    {
+        $this->cmd = $cmd;
+        return $this;
+    }
+
+}
+class DockerUpriverServerBase
+{
+    protected $shellExitCode;
+    protected $args=[];
+    protected $userId=0;
+    static function create(): static
+    {
+        return new static();
+    }
+    public function mkdir(array|string $dirsArr, $perm=0755, $chown=null)
+    {
+        if(!is_array($dirsArr)) {
+            $dirsArr=[$dirsArr];
+        }
+        foreach ($dirsArr as $dir) {
+            if(!is_dir($dir)) {
+                mkdir($dir, $perm, true);
+            } else {
+                chmod($dir, $perm);
+            }
+            if($chown) {
+                $this->shellExec("chown {$chown} {$dir}");
+            }
+        }
+    }
+    public function getRandomString($length = 40): string
+    {
+        $chars="qazwsxedcrfvtgbyhnujmikolp1234567890QAZWSXEDCRFVTGBYHNUJMIKLOP_";
+        $str="";
+        for($i=$length;$i>=0;$i--) {
+            $str.=substr($chars, random_int(0,strlen($chars)-1), 1);
+        }
+        return $str;
+    }
+    protected function isContainerRunning(string $code): bool
+    {
+        $ret = $this->shellExec("docker compose ps --format json", false, true);
+        $arr = $ret->getArrRet();
+
+        foreach ($arr as $json) {
+            $decoded = json_decode(trim($json), true);
+            if (!empty($decoded) && $decoded["Service"] === $code) {
+                if ($decoded["State"] === "running") {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    public function getEnvData(): array
+    {
+        $env = file_get_contents(".env");
+        $ex = explode(PHP_EOL, $env);
+        $iReturn=[];
+        foreach ($ex as $e) {
+            $varVal = explode("=", $e);
+            if(!empty($varVal) && isset($varVal[1]) && isset($varVal[0])) {
+                $iReturn[$varVal[0]]=$varVal[1];
+            }
+        }
+        return $iReturn;
+    }
+    public function getArgs(): array
+    {
+        return $this->args;
+    }
+    public function pushLog(string $str, $color=false, $newLine=true): void
+    {
+        $colors=[
+            "red"=>"\033[0;31m",
+            "green"=>"\033[0;32m",
+        ];
+        $endColor="\033[0m";
+        $str = $str!==" "?trim($str):$str;
+
+        if(!empty($colors) && !empty($colors[$color])) {
+            echo $colors[$color].$str.$endColor.($newLine?(PHP_EOL."\r"):"");
+        } else {
+            echo $str.($newLine?(PHP_EOL."\r"):"");
+        }
+    }
+    public function setArgs(array $args): static
+    {
+        $this->args=$args;
+        return $this;
+    }
+    public function isFile($path)
+    {
+        return is_file($path);
+    }
+    public function isEmptyDir($path)
+    {
+        if($this->isDir($path)) {
+            $dir = scandir("data/mysql/data");
+            return count($dir) === 2;
+        }
+        return false;
+    }
+    public function isDir($path)
+    {
+        return is_dir($path);
+    }
+    public function shellExec(string $cmd, $printProcess=true, $printToTempFile=false): DockerUpriverServerShellResult
+    {
+        $descriptorspec = array(
+            0 => array("pipe", "r"),  // stdin - канал, из которого дочерний процесс будет читать
+            1 => array("pipe", "w"),  // stdout - канал, в который дочерний процесс будет записывать
+            2 => array("pipe", "w", "a") // stderr - файл для записи
+        );
+        $cwd = pathinfo(__FILE__, PATHINFO_DIRNAME);
+        $env = [
+            "SOME_ENV_VAR" => 1
+        ];
+        $pipes = [];
+        $tmpLog=uniqid("tmp").".log";
+        if($printToTempFile) {
+            $cmd="{$cmd} 1> {$tmpLog} 2> {$tmpLog}";
+        }
+//        $this->pushLog("CMD_DEBUG: {$cmd}");
+        $process = proc_open($cmd, $descriptorspec, $pipes, $cwd, $env);
+
+        $returnArr=[];
+        $exitCode=null;
+        $execResult=DockerUpriverServerShellResult::create($cmd);
+//        if($printToTempFile) {
+//            $tmpLog = fopen($tmpLog, "r");
+//        }
+        $exitCode=0;
+        while (true) {
+            $state=proc_get_status($process);
+            if(!$state["running"]) {
+                $exitCode=$state["exitcode"];
+                break;
+            }
+            while($stdout = fread($pipes[2], 20*1024)) {
+                if ($printProcess) {
+                    $this->pushLog($stdout);
+                }
+                $execResult->pushArrRet($stdout);
+            }
+            while($stdout = fread($pipes[1], 20*1024)) {
+                if ($printProcess) {
+                    $this->pushLog($stdout);
+                }
+                $execResult->pushArrRet($stdout);
+            }
+        }
+
+        $execResult->setExitCode($exitCode);
+
+        fclose($pipes[0]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+
+        if($printToTempFile) {
+            $logCont = file_get_contents($tmpLog);
+            unlink($tmpLog);
+            $execResult->setArrRet(explode(PHP_EOL, $logCont));
+        }
+
+        return $execResult;
+    }
+
+    public function getUserId(): int
+    {
+        return $this->userId;
+    }
+
+    public function setUserId(int $userId): static
+    {
+        $this->userId = $userId;
+        return $this;
+    }
+}
+class DockerUpriverServerPreparer extends DockerUpriverServerBase
+{
+    public function prepareEnv()
+    {
+        if(!$this->isFile(".env")) {
+            $this->pushLog("Создаю .env файл", "green");
+            $strtr=[
+                "db_password"=>$this->getRandomString(),
+                "redis_password"=>$this->getRandomString(),
+                "backup_key"=>"backuppass",
+                "rabbit_user"=>"upriver_server",
+                "user_uid"=>$this->getUserId(),
+                "rabbit_password"=>$this->getRandomString(),
+                "mongo_user"=>"root",
+                "mongo_password"=>$this->getRandomString(),
+            ];
+            $cur=file_get_contents("conf_for_copy/.env");
+            $new = strtr($cur,$strtr);
+            file_put_contents(".env", $new);
+//            chown(".env","root");
+            chmod(".env",0700);
+
+        } else {
+            $this->pushLog("Файл .env уже был создан. Пропуск.", "green");
+        }
+        return true;
+    }
+    public function installDocker()
+    {
+        $res = $this->shellExec("command -v docker", false);
+        if($res->getLastLine()) {
+            $this->pushLog("docker уже установлен","green");
+            $success=true;
+        } else {
+            $this->pushLog("Устанавливаю docker","green");
+            $ret=$this->shellExec("curl -sSL https://get.docker.com/ | sh", false);
+            if(!$ret->isOk()) {
+                $success=false;
+            } else {
+                $success=true;
+            }
+        }
+        if(!$this->isFile("/usr/local/lib/docker/cli-plugins/docker-compose")) {
+            $this->pushLog("Устанавливаю docker compose plugin", "green");
+            $this->mkdir("/usr/local/lib/docker/cli-plugins");
+            $res = $this->shellExec("curl -SL https://github.com/docker/compose/releases/download/v2.29.1/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose");
+            if (!$res->isOk()) {
+                $success = false;
+            } else {
+                $this->shellExec("chmod +x /usr/local/lib/docker/cli-plugins/docker-compose");
+            }
+        } else {
+            $this->pushLog("docker compose plugin уже установлен", "green");
+        }
+
+
+        if($success) {
+            $this->pushLog("Включаю docker сервис и добавляю в автозапуск","green");
+            if($this->shellExec("systemctl enable docker")->isOk()) {
+                if($this->shellExec("systemctl start docker")->isOk()) {
+
+                } else {
+                    $this->pushLog("Не получилось запустить docker","red");
+                }
+            } else {
+                $this->pushLog("Не получилось включить docker в автозагрузку","red");
+            }
+            $this->shellExec("systemctl start docker");
+            return true;
+        }
+        return false;
+    }
+    public function pullContainer($code): bool
+    {
+        $this->pushLog("Получаю контейнер {$code}");
+        $result = $this->shellExec("docker compose pull {$code}", false, true);
+        if(!$result->isOk()) {
+//            echo $result->getArrRetAsString();
+            $this->pushLog($result->getArrRetAsString());
+            $this->pushLog("Не получилось получить контейнер {$code}" , "red");
+            return false;
+        }
+        return true;
+    }
+    public function prepareConfigs($code)
+    {
+        switch ($code) {
+            case "elastic":
+                if(!$this->isFile("data/elasticsearch/stemmer_override.txt")) {
+                    $this->pushLog("Создаю файл stemmer_override.txt для {$code}");
+                    file_put_contents("data/elasticsearch/stemmer_override.txt", "то => то");
+                }
+                if(!$this->isFile("data/elasticsearch/synonyms.txt")) {
+                    $this->pushLog("Создаю файл synonyms.txt для {$code}");
+                    file_put_contents("data/elasticsearch/synonyms.txt", "контакты, контактная информация");
+                }
+                break;
+            case "mongo":
+                $this->pushLog("Подготавливаю конфиг для {$code}");
+                $this->shellExec("docker compose up -d --no-deps mongo",false);
+                sleep(3);
+                $res=$this->shellExec('sudo docker compose exec mongo mongosh --eval "rs.status()"', false);
+                if(!$res->isOk()) {
+                    $log="{$code}.log";
+                    $res=$this->shellExec('sudo docker compose exec mongo mongosh --eval "rs.initiate({_id: \"upriver\",version: 1,members: [{ _id: 0, host : \"mongo:27017\" }]})" 1> '.$log." 2> {$log}");
+                    if($res->isOk()) {
+                        $this->pushLog("Реплика инициирована для {$code}","green");
+                    }
+                } else {
+                    $this->pushLog("Реплика уже была инициирована для {$code}","green");
+                }
+                $this->shellExec("docker compose down", false);
+                break;
+            case "haproxy":
+                if(!$this->isFile("data/haproxy/haproxy.cfg")) {
+                    $this->pushLog("Подготавливаю конфиг для {$code}");
+                    copy("conf_for_copy/haproxy.cfg", "data/haproxy/haproxy.cfg");
+                }
+                break;
+            case "nginx":
+                if(!$this->isFile("data/nginx/conf/dhparam.pem")) {
+                    $this->pushLog("Генерирую dhparam.pem");
+                    $ret=$this->shellExec("openssl dhparam -out data/nginx/conf/dhparam.pem 2048", false);
+                    if(!$ret->isOk()) {
+                        $this->pushLog("Ошибка генерации dhparam.pem Команда завершилась ошибкой: ".$ret->getCmd(),"red");
+                        die();
+                    }
+                }
+                if(!$this->isFile("data/nginx/conf/nginx.key")) {
+                    $this->pushLog("Генерирую nginx.key и nginx.crt");
+                    $ret = $this->shellExec('openssl req -x509 -nodes -days 3650 -subj "/C=RU/ST=Moscow/L=Moscow/O=Upriver/OU=IT/CN=notexist.site/emailAddress=dmitry@upriver.ru" -newkey rsa:2048 -keyout data/nginx/conf/nginx.key -out data/nginx/conf/nginx.crt', false);
+                    if(!$ret->isOk()) {
+                        $this->pushLog("Ошибка генерации nginx.key и nginx.crt. Команда завершилась ошибкой: ".$ret->getCmd(),"red");
+                        die();
+                    }
+                }
+                if(!$this->isFile("data/nginx/nginx.conf")) {
+                    $this->pushLog("Подготавливаю конфиг для {$code}");
+                    $readDir = "conf_for_copy/nginx";
+                    $directory = new \RecursiveDirectoryIterator($readDir);
+                    $iterator = new \RecursiveIteratorIterator($directory);
+                    foreach ($iterator as $fileinfo) {
+                        /** @var SplFileInfo $fileinfo */
+                        if ($fileinfo->isFile()) {
+                            $file = $fileinfo->getPath() . "/" . $fileinfo->getFilename();
+                            $newFile = str_replace("conf_for_copy", "data", $file);
+                            if (!$this->isFile($newFile)) {
+                                copy($file, $newFile);
+                            }
+                        }
+                    }
+                }
+                break;
+            case "php8":
+                if(!$this->isFile("data/php/php8/php.ini")) {
+                    $this->pushLog("Подготавливаю конфиг для {$code}");
+                    $iniConf = file_get_contents("conf_for_copy/php.ini");
+                    $env = $this->getEnvData();
+                    $iniConf = str_replace("redis_password", $env["REDIS_PASSWORD"], $iniConf);
+                    file_put_contents("data/php/php8/php.ini", $iniConf);
+                }
+                if(!$this->isFile("data/php/php8/pools/www_pool.conf")) {
+                    $poolConf = file_get_contents("conf_for_copy/www_pool.conf");
+                    file_put_contents("data/php/php8/pools/www_pool.conf", $poolConf);
+                }
+                if(!$this->isFile("data/php/php8/crontabs/phpuser")) {
+                    $env=$this->getEnvData();
+                    touch("data/php/php8/crontabs/phpuser");
+                    $this->shellExec("chown {$env["PHP_USER"]}:systemd-timesync data/php/php8/crontabs/phpuser");
+                }
+                break;
+            case "db":
+                if(!$this->isFile("data/mysql/my.cnf.d/mysql.cnf")) {
+                    $this->pushLog("Подготавливаю конфиг для {$code}");
+                    $mysqlConf = file_get_contents("conf_for_copy/mysql.conf");
+                    file_put_contents("data/mysql/my.cnf.d/mysql.cnf", $mysqlConf);
+                    $this->shellExec("chown 1001:1001 data/mysql/my.cnf.d/mysql.cnf");
+                }
+                break;
+            case "redis":
+                if(!$this->isFile("data/redis/conf/redis.conf")) {
+                    $this->pushLog("Подготавливаю конфиг для {$code}");
+
+                    $redisConf = file_get_contents("conf_for_copy/redis.conf");
+                    $env = $this->getEnvData();
+                    $redisConf = str_replace("redis_password", $env["REDIS_PASSWORD"], $redisConf);
+                    file_put_contents("data/redis/conf/redis.conf", $redisConf);
+                }
+                break;
+        }
+    }
+    public function prepareDirs($code)
+    {
+        $env = $this->getEnvData();
+
+        $list=[
+            "elastic"=>[
+                "chown"=>"{$env["PHP_USER"]}:root",
+                "dirs"=>[
+                    "data/elasticsearch",
+                ]
+            ],
+            "mongo"=>[
+                "chown"=>"root:root",
+                "dirs"=>[
+                    "data/mongo/configdb",
+                    "data/mongo/db",
+                    "data/backup/db/mongo"
+                ]
+            ],
+            "rabbitmq"=>[
+                "chown"=>"999:999",
+                "dirs"=>[
+                    "data/rabbitmq"
+                ]
+            ],
+            "haproxy"=>[
+                "chown"=>"root:root",
+                "dirs"=>[
+                    "data/haproxy"
+                ]
+            ],
+            "nginx"=>[
+                [
+                    "chown"=>"root:root",
+                    "dirs"=>[
+                        "data/nginx/conf.d",
+                        "data/nginx/conf",
+                    ]
+                ],
+                [
+                    "chown"=>"{$env["PHP_USER"]}:{$env["PHP_GROUP"]}",
+                    "dirs"=>[
+                        "data/vhosts",
+                    ]
+                ],
+            ],
+            "certbot"=>[
+                "chown"=>"root:root",
+                "dirs"=>[
+                    "data/certbot"
+                ]
+            ],
+            "php8"=>[
+                [
+                    "chown"=>"{$env["PHP_USER"]}:{$env["PHP_GROUP"]}",
+                    "dirs"=>[
+                        "data/php/php8",
+                        "data/php/php8/pools",
+                        "data/php/.ssh",
+                    ]
+                ],
+                [
+                    "chown"=>"{$env["PHP_USER"]}:systemd-timesync",
+                    "chmod"=>"",
+                    "dirs"=>[
+                        "data/php/php8/crontabs",
+                    ]
+                ]
+            ],
+            "redis"=>[
+                "chown"=>"root:root",
+                "dirs"=>[
+                    "data/redis",
+                    "data/redis/conf",
+                ]
+            ],
+            "db"=>[
+                "chown"=>"1001:1001",
+                "dirs"=>[
+                    "data/mysql",
+                    "data/mysql/data",
+                    "data/mysql/log",
+                    "data/mysql/my.cnf.d",
+                    "data/backup/db/mysql",
+                ]
+            ],
+            "db_backup_preview"=>[
+                "chown"=>"1001:1001",
+                "dirs"=>[
+                    "data/mysql_backup_preview",
+                    "data/mysql_backup_preview/data",
+                    "data/mysql_backup_preview/log",
+                ]
+            ]
+        ];
+
+        if(!empty($list[$code])) {
+            $iter=[];
+            if(is_array($list[$code]) && !isset($list[$code][0])) {
+                $iter=[$list[$code]];
+            } else {
+                $iter=$list[$code];
+            }
+            $this->pushLog("Подготавливаю директории к контейнеру {$code}","green");
+            foreach ($iter as $listPart) {
+                $this->mkdir($listPart["dirs"], 0755, $listPart["chown"]);
+            }
+        }
+    }
+    private function buildContainer($code)
+    {
+        $log="build_{$code}.log";
+        $this->pushLog("Начинаю сборку {$code}. Лог файл: {$log}");
+        $ret=$this->shellExec("docker compose build {$code} 1> {$log} 2> {$log}");
+        if($ret->isOk()) {
+            $this->pushLog("Контейнер {$code} собран", "green");
+            unlink($log);
+            return true;
+        } else {
+            $this->pushLog("Ошибка сборки контейнера {$code}", "red");
+            $this->shellExec("tail -n 20 {$log}");
+            return false;
+        }
+    }
+    private function checkContainer($code)
+    {
+        $this->pushLog("Пробую запустить контейнер {$code}");
+        $ret=$this->shellExec("docker compose up -d {$code}", false);
+        if($ret->isOk()) {
+            sleep(3);
+            $ret=$this->shellExec("docker compose ps --format json", false);
+            $arr=$ret->getArrRet();
+            foreach ($arr as $json) {
+                $decoded=json_decode($json, true);
+                if(!empty($decoded) && $decoded["Service"] === $code) {
+                    if($decoded["State"] === "running") {
+                        $this->pushLog("С контейнером [{$code}] все в порядке","green");
+                        $this->shellExec("docker compose down", false);
+                        return true;
+                    }
+                }
+            }
+        }
+        $this->shellExec("docker compose stop {$code}", false);
+        return false;
+    }
+    public function run()
+    {
+        $ret = $this->prepareEnv();
+        if($ret) {
+            $ret=$this->installDocker();
+        }
+        if($ret) {
+            $containersList=[
+                "mongo",
+                "nginx",
+                "haproxy",
+                "dbbackup",
+                "db",
+                "memcached",
+                "redis",
+                "rabbitmq",
+            ];
+            $ret=true;
+            foreach($containersList as $container) {
+                if(!$this->pullContainer($container)) {
+                    $ret=false;
+                    break;
+                } else {
+                    $this->prepareDirs($container);
+                    $this->prepareConfigs($container);
+                }
+            }
+            if($ret) {
+                $containersToBuild = [
+                    "php8",
+                    "php8_backup",
+                    "certbot",
+                    "elastic"
+                ];
+                foreach ($containersToBuild as $container) {
+                    if (!$this->buildContainer($container)) {
+                        $ret = false;
+                        break;
+                    } else {
+                        $this->prepareDirs($container);
+                        $this->prepareConfigs($container);
+                    }
+                }
+            }
+
+            if($ret) {
+                $needToCheck = [
+                    "db",
+                    "memcached",
+                    "redis",
+                    "rabbitmq",
+                    "mongo",
+                    "elastic",
+                    "certbot",
+                    "php8",
+                    "haproxy",
+                    "nginx"
+                ];
+                foreach ($needToCheck as $container) {
+                    if (!$this->checkContainer($container)) {
+                        $ret=false;
+                        $this->pushLog("Не удалось запустить контейнер {$container}. Выполните команду вручную: sudo docker compose up --no-deps {$container}", "red");
+                    }
+                }
+            }
+
+
+        }
+        if(!$ret) {
+            $this->pushLog("Ошибка. Продолжение невозможно.","red");
+        } else {
+            $this->pushLog("Успех! Все операции успешно завершены","green");
+        }
+//        print_r($this->shellExec("cat only_root.txt"));
+    }
+}
+class DockerUpriverServerNotify extends DockerUpriverServerBase
+{
+    public function __construct()
+    {
+        $env=$this->getEnvData();
+        if(!empty($env["DISCORD_WEBHOOK"])) {
+            $this->setDiscordWebhook($env["DISCORD_WEBHOOK"]);
+        }
+    }
+    private $discordWebhook="";
+    public function sendNotification(string $message): bool
+    {
+        $resp = CurlRequest::create()
+            ->setUrl($this->getDiscordWebhook())
+            ->setMethod("POST")
+            ->setJsonBody([
+                "content"=>$message
+            ])
+            ->callResponse();
+
+        if($resp->isOk()) {
+            return true;
+        }
+        return false;
+    }
+    public function run()
+    {
+        if (count($this->args) <= 1) {
+            $this->pushLog("Нечего делать");
+            return;
+        }
+        if (!empty($this->args[0])) {
+            switch ($this->args[1]) {
+                case "test":
+                    break;
+                case "discord":
+                    if ($this->args[2] === "setup") {
+                        $this->pushLog("Введите вебхук дискорда:");
+                        $webHookUrl = readline("Вебхук: ");
+                        $this->setDiscordWebhook($webHookUrl);
+                        $ret = $this->sendNotification("Проверка уведомления");
+                        $ret=true;
+                        $env = $this->getEnvData();
+                        if($ret) {
+                            if(!empty($env["DISCORD_WEBHOOK"])) {
+                                $curEnv = file_get_contents(".env");
+                                $newEnv = str_replace("DISCORD_WEBHOOK={$env["DISCORD_WEBHOOK"]}", "DISCORD_WEBHOOK={$webHookUrl}",  $curEnv);
+                                file_put_contents(".env", $newEnv);
+                            } else {
+                                file_put_contents(".env", "DISCORD_WEBHOOK={$webHookUrl}", FILE_APPEND);
+                            }
+                            $this->pushLog("Уведомления в дискорд настроены. Для проверки введите команду: ./control.php notify test","green");
+                        }
+                    }
+                    break;
+            }
+        }
+
+    }
+
+    public function getDiscordWebhook(): string
+    {
+        return $this->discordWebhook;
+    }
+
+    public function setDiscordWebhook(string $discordWebhook): static
+    {
+        $this->discordWebhook = $discordWebhook;
+        return $this;
+    }
+}
+class DockerUpriverServer extends DockerUpriverServerBase
+{
+    static function create(): static
+    {
+        return new static();
+    }
+
+    public function run(): void
+    {
+
+        $res = $this->shellExec('id -u', false);
+        $uid = $res->getLastLine();
+        if($uid != 0) {
+            $this->pushLog("ID текущего пользователя: {$uid}. Привет!", "green");
+        }
+        if($uid != 0) {
+            passthru("sudo ./control.php {$uid} ".'"'.implode('" "', $this->args).'"');
+            die();
+        } else {
+            $userId=array_shift($this->args);
+            if(is_numeric($userId)) {
+                $this->setUserId($userId);
+            } else {
+                $this->pushLog("Вы должны запустить скрипт от обычного пользователя", "red");
+                die();
+            }
+        }
+
+        $app=null;
+        $checkArg=$this->args[0];
+        if(preg_match("#^php.*#i", $checkArg)) {
+            $checkArg = "php";
+        }
+        switch ($checkArg) {
+            case "down":
+                $this->shellExec("docker compose --profile main down");
+                return;
+                break;
+            case "up":
+                $this->shellExec("docker compose --profile main up -d");
+                return;
+                break;
+            case "backup":
+                $app=DockerUpriverServerBackup::create();
+                break;
+            case "notify":
+                $app=DockerUpriverServerNotify::create();
+                break;
+            case "certbot":
+                $app=DockerUpriverServerCertbot::create();
+                break;
+            case "db":
+                $app=DockerUpriverServerMysql::create();
+                break;
+            case "php":
+                $app=DockerUpriverServerPhp::create();
+                break;
+            case "nginx":
+                $app=DockerUpriverServerNginx::create();
+                break;
+            case "help":
+                $app=DockerUpriverServerHelp::create();
+                break;
+            case "prepare":
+                $app=DockerUpriverServerPreparer::create();
+                break;
+        }
+        if($app) {
+            $app->setArgs($this->getArgs())
+                ->setUserId($this->getUserId())
+                ->run();
+        } else {
+            $this->pushLog("Нечего делать");
+        }
+        echo "\r";
+
+    }
+}
+class DockerUpriverServerHelp extends DockerUpriverServerBase {
+    private function addDelimiter($str, $descr)
+    {
+        $num=60;
+        $nowLen = mb_strlen($str);
+        return $str.str_repeat(" ", $num-$nowLen).$descr;
+    }
+    public function run()
+    {
+        $tabs="\t";
+        $this->pushLog("docker","green");
+        $this->pushLog($this->addDelimiter("up","Запустить контейнеры"));
+        $this->pushLog($this->addDelimiter("down","Остановить контейнеры"));
+        $this->pushLog("-");
+        $this->pushLog("service","green");
+        $this->pushLog($this->addDelimiter("service rebuild [name]","пересобрать сервис"));
+        $this->pushLog($this->addDelimiter("service restart [name]", "перезапустить сервис с --force-recreate"));
+        $this->pushLog("-");
+        $this->pushLog("nginx","green");
+        $this->pushLog($this->addDelimiter("nginx reload", "перезгрузить конфиг nginx"));
+        $this->pushLog($this->addDelimiter("nginx test", "протестировать конфиг nginx"));
+        $this->pushLog("-");
+        $this->pushLog("db","green");
+        $this->pushLog($this->addDelimiter("db restart",  "перезапустить mysql"));
+        $this->pushLog($this->addDelimiter("db console",  "открыть SQL консоль"));
+        $this->pushLog($this->addDelimiter("db db add [name]", "создать базу данных"));
+        $this->pushLog($this->addDelimiter("db user add [name] [db_name] [password?]","создать юзера и дать ему доступ к БД. Если пароль не установлен - он сгенерируется."));
+        $this->pushLog("-");
+        $this->pushLog("certbot","green");
+        $this->pushLog($this->addDelimiter("certbot renew",  "обновить все сертификаты"));
+        $this->pushLog($this->addDelimiter("certbot add [domain1] [domain2?] [domainN?]",  "получить сертификат на домены и создать сервер nginx"));
+        $this->pushLog($this->addDelimiter("certbot add_cloudflare [domain1] [domain2?] [domainN?]",  "получить сертификат на домены используя cloudflare и создать сервер nginx"));
+        $this->pushLog($this->addDelimiter("certbot setup_cloudflare",  "настроить cloudflare"));
+        $this->pushLog("-");
+        $this->pushLog("backup","green");
+        $this->pushLog($this->addDelimiter("backup init",  "инициализировать бекап"));
+        $this->pushLog($this->addDelimiter("backup versions",  "посмотреть версии бекапа"));
+        $this->pushLog($this->addDelimiter("backup systemd install",  "добавить systemd сервис и таймер, для автоматического бекапа"));
+        $this->pushLog($this->addDelimiter("backup backup",  "сделать бекап"));
+        $this->pushLog($this->addDelimiter("backup restore db [version?]",  "восстановить базы данных mysql из бекапа"));
+        $this->pushLog($this->addDelimiter("backup restore data[:/path/in/data/dir?] [version?]",  "восстановить файлы, без указания пути восстанавливает vhosts"));
+        $this->pushLog($this->addDelimiter("backup mount",  "Смонтировать бекап в backup_mount"));
+        $this->pushLog($this->addDelimiter("backup unmount",  "Размонтировать backup_mount"));
+        $this->pushLog("-");
+        $this->pushLog("notify","green");
+        $this->pushLog($this->addDelimiter("notify discord setup",  "настроить уведомления в discord"));
+        $this->pushLog($this->addDelimiter("notify test",  "отправить тестовое уведомление"));
+
+    }
+}
+class DockerUpriverServerNginx extends DockerUpriverServerBase {
+    public function run()
+    {
+        array_shift($this->args);
+        if(!empty($this->args[0])) {
+            if(!$this->isContainerRunning("nginx")) {
+                $this->pushLog("Контейнер не запущен","red");
+                return;
+            }
+            switch ($this->args[0]) {
+                case "reload":
+                    $ret = $this->shellExec("docker compose exec nginx nginx -s reload", false, true);
+                    if ($ret->isOk()) {
+                        $this->pushLog("Конфигурация перезагружена", "green");
+                    } else {
+                        $this->pushLog($ret->getArrRetAsString());
+                        $this->pushLog("Не удалось выполнить команду", "red");
+                    }
+
+                    break;
+                case "test":
+                    $ret = $this->shellExec("docker compose exec nginx nginx -t", false, true);
+                    if ($ret->isOk()) {
+                        $this->pushLog("Конфигурация в порядке", "green");
+                    } else {
+                        $this->pushLog($ret->getArrRetAsString());
+                        $this->pushLog("Ошибка в конфигурации", "red");
+                    }
+                    break;
+            }
+        }
+    }
+}
+class DockerUpriverServerPhp extends DockerUpriverServerBase {
+    public function run()
+    {
+//        array_shift($this->args);
+       if(!empty($this->args[0])) {
+           if(!$this->isContainerRunning($this->args[0])) {
+               $this->pushLog("Контейнер не запущен","red");
+           }
+           switch ($this->args[1]) {
+               case "reload":
+                   //docker-compose exec ${MODE} bash -c "killall -USR2 php-fpm
+                   $ret = $this->shellExec("docker compose exec {$this->args[0]} bash -c \"killall -USR2 php-fpm\"", false, true);
+                   if ($ret->isOk()) {
+                       $this->pushLog("Конфигурация перезагружена", "green");
+                   } else {
+                       $this->pushLog($ret->getArrRetAsString());
+                       $this->pushLog("Не удалось выполнить команду", "red");
+                   }
+
+                   break;
+               case "restart":
+                   /*
+                    *     echo "disable server ${MODE}-back/${MODE}" | ncat 127.0.0.1 9900
+                        docker-compose up -d --no-deps --force-recreate ${MODE}
+                        echo "enable server ${MODE}-back/${MODE}" | ncat 127.0.0.1 9900
+                        docker-compose up -d --no-deps --force-recreate ${MODE}_backup
+                    */
+                   $this->pushLog("haproxy: отправляю на профилактику {$this->args[0]}-back/{$this->args[0]}");
+                   $this->shellExec("echo \"disable server {$this->args[0]}-back/{$this->args[0]}\" | ncat 127.0.0.1 9900", false);
+                   $this->pushLog("Перезсоздаю и перезагружаю [{$this->args[0]}]");
+                   $ret=$this->shellExec("docker compose up -d --no-deps --force-recreate {$this->args[0]}");
+                   if($ret->isOk()) {
+                       $this->pushLog("haproxy: вывожу из профилактики {$this->args[0]}-back/{$this->args[0]}");
+                       $this->shellExec("echo \"enable server {$this->args[0]}-back/{$this->args[0]}\" | ncat 127.0.0.1 9900", false);
+                       $this->pushLog("Перезсоздаю и перезагружаю [{$this->args[0]}_backup]");
+                       $ret = $this->shellExec("docker compose up -d --no-deps --force-recreate {$this->args[0]}_backup");
+                       if($ret->isOk()) {
+                           $this->pushLog("Операция успешно выполнена", "green");
+                       } else {
+                           $this->pushLog("Не получилось перезагрузить [{$this->args[0]}_backup]. Команда: ".$ret->getCmd(), "red");
+                       }
+                   } else {
+
+                   }
+                   break;
+           }
+       }
+    }
+}
+class DockerUpriverServerMysql extends DockerUpriverServerBase
+{
+    private function mysqlQuery($query)
+    {
+        $env=$this->getEnvData();
+        $ret = $this->shellExec("docker compose exec db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} -e \"{$query}\" ", false, true);
+        if($ret->isOk()) {
+            if(strpos($ret->getArrRetAsString(), "ERROR")!==false) {
+                $ret->setExitCode(1);
+            }
+        }
+        return $ret;
+    }
+    public function run()
+    {
+        if(count($this->args) <= 1) {
+            $this->pushLog("Нечего делать");
+            return;
+        }
+        if (!empty($this->args[0])) {
+            if (!$this->isContainerRunning($this->args[0])) {
+                $this->pushLog("Контейнер не запущен", "red");
+            }
+            switch ($this->args[1]) {
+                case "user":
+                    if(($this->args[2]??"") === "drop") {
+                        if(!empty($this->args[3])) {
+                            $userName = $this->args[3];
+                            $res = $this->mysqlQuery("DROP USER '{$userName}'@'%'");
+                            if($res->isOk()) {
+                                $this->pushLog("Пользователь успешно удален","green");
+                            } else {
+                                $this->pushLog($res->getArrRetAsString());
+                                $this->pushLog("Не получилось удалить пользователя.","red");
+                            }
+                        }
+                    }
+                    if(($this->args[2]??"") === "add") {
+                        if(!empty($this->args[3])) {
+                            $userName=$this->args[3];
+                            $dataBase=$this->args[4] ?? false;
+                            $password=$this->args[5] ?? $this->getRandomString();
+                            if($userName && $dataBase) {
+                                $res=$this->mysqlQuery("CREATE USER '{$userName}'@'%' IDENTIFIED WITH mysql_native_password BY '{$password}'");
+                                if($res->isOk()) {
+                                    $res = $this->mysqlQuery("GRANT SELECT, INSERT, UPDATE, REFERENCES, DELETE, CREATE, DROP, ALTER, INDEX, TRIGGER, CREATE VIEW, SHOW VIEW, EXECUTE, ALTER ROUTINE, CREATE ROUTINE, LOCK TABLES ON \`{$dataBase}\`.* TO '{$userName}'@'%'");
+                                    if($res->isOk()) {
+                                        $this->pushLog("Пользовател [{$userName}] создан с паролем: {$password}","green");
+                                    } else {
+                                        $this->pushLog("Не получилось выдать пользователю [{$userName}] права на базу [{$dataBase}].","red");
+                                    }
+                                } else {
+                                    $this->pushLog($res->getArrRetAsString());
+                                    $this->pushLog("Не получилось создать пользователя.","red");
+                                }
+                            }
+                            if(!empty($this->args[4])) {
+                                $dataBase=$this->args[4];
+                                if(!empty($this->args[4])) {
+
+                                }
+                            }
+                        }
+                    }
+                    //CREATE USER '$4'@'%' IDENTIFIED WITH mysql_native_password BY '${pass}'
+                    break;
+                case "db":
+                    if($this->args[2]??"" === "add") {
+                        if(!empty($this->args[3])) {
+                            $this->pushLog("Создаю базу данных [{$this->args[3]}]");
+                            $ret=$this->mysqlQuery("CREATE DATABASE \"{$this->args[3]}\" CHARACTER SET utf8mb4 COLLATE 'utf8mb4_general_ci'");
+                            if(strpos($ret->getArrRetAsString(), "ERROR") !== false) {
+                                $this->pushLog("Не удалось создать базу данных", "red");
+                            } else {
+                                $this->pushLog("Операция выполнена успешно", "green");
+                            }
+                        }
+                    }
+                break;
+                case "console":
+                    $this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -pc5NgQgIbiGvMEVN2SjhxDzYOM7pS5u51");
+                    break;
+                case "query":
+                    $query = str_replace( '"','\\"', $this->args[2]);
+                    $env=$this->getEnvData();
+                    $ret = $this->mysqlQuery($query);
+                    if($ret->isOk()) {
+                        $this->pushLog("Результат запроса:","green");
+                        $this->pushLog($ret->getArrRetAsString());
+                    } else {
+                        $this->pushLog($ret->getArrRetAsString());
+                        $this->pushLog("Ошибка выполнения запроса","red");
+                    }
+                    break;
+                case "restart":
+                    $this->pushLog("Перезапускаю db");
+                    $res=$this->shellExec("docker compose restart {$this->args[0]}");
+                    if($res->isOk()) {
+                        sleep(3);
+                        if($this->isContainerRunning($this->args[0])) {
+                            $this->pushLog("Успех!", "green");
+                        } else {
+                            $this->pushLog("Команда выполнилось успешно, но похоже контейнер не запустился", "red");
+                        }
+                    } else {
+                        $this->pushLog("Не получилось", "red");
+                    }
+                    break;
+            }
+        }
+    }
+}
+
+class DockerUpriverServerBackup extends DockerUpriverServerBase {
+
+    private $maxIncrBackups=3;
+    private string $hbDir="data/hb_cache";
+    private function initYandex()
+    {
+        $this->pushLog("Yandex!");
+        $this->pushLog("Введите название хранилище (любую строку)\n\r[по умолчанию: yandex-cloud]");
+//        echo PHP_EOL;
+        $name=readline("")?:"yandex-cloud";
+
+        $this->pushLog("Введите название бакета (оно должно быть создано):");
+//        echo "\r";
+        $bucket=readline("Бакет:");
+        $this->isBlankError($bucket);
+
+        $this->pushLog("Нужно создать статический ключ доступа. Для этого сначала создайте сервисный аккаунт, кликните на него и нажмите создать новый ключ.");
+        $this->pushLog("Введите идентификатор ключа:");
+//        echo PHP_EOL."\r";
+        $keyId=readline("Идентификатор:");
+        $this->isBlankError($keyId);
+
+        $this->pushLog("Введите ключ:");
+//        echo PHP_EOL."\r";
+        $key=readline("Ключ:");
+        $this->isBlankError($key);
+
+        $this->pushLog("Введите путь [по умолчанию backup]:");
+//        echo PHP_EOL."\r";
+        $dir=readline("Директория")?:"backup";
+        $this->isBlankError($dir);
+
+        $fullCfg=[
+            "destname {$name}",
+            "type s3",
+            "host storage.yandexcloud.net",
+            "location ru",
+            "bucket {$bucket}",
+            "dir {$dir}",
+            "accesskey {$keyId}",
+            "secretkey {$key}",
+            "class standard",
+        ];
+
+        $this->addDestination($fullCfg);
+    }
+    private function addDestination($arr)
+    {
+        $created=false;
+        $destFile = "{$this->hbDir}/dest.conf";
+        if (!$this->isFile($destFile)) {
+            touch($destFile);
+            $this->shellExec("chmod 0700 {$destFile}");
+            $created=true;
+        }
+
+        $ret = file_put_contents($destFile, implode(PHP_EOL, $arr) . PHP_EOL, FILE_APPEND);
+        if($ret) {
+            if ($created) {
+                $this->pushLog("Файл dest.conf успешно создан", "green");
+            } else {
+                $this->pushLog("В файл dest.conf добавлено новое хранилище", "green");
+            }
+        }
+
+
+    }
+    private function isBlankError($str) {
+        if(!$str) {
+            $this->pushLog("Введена пустая строка", "red");
+            exit(1);
+        }
+    }
+    private function initB2()
+    {
+        $this->pushLog("B2!");
+    }
+    private function initSsh()
+    {
+        $this->pushLog("SSH!");
+    }
+    private function initHbCache()
+    {
+        if(!$this->isDir($this->hbDir)) {
+            $this->mkdir([
+                $this->hbDir
+            ], 0700, "root:root");
+            $env=$this->getEnvData();
+            $this->shellExec("./hb init -c {$this->hbDir} -k {$env["BACKUP_KEY"]}");
+            $this->shellExec("./hb config -c {$this->hbDir} pack-remote-archives True");
+            $this->shellExec("./hb config -c {$this->hbDir} pack-percent-free cache-size-limit 0");
+        }
+    }
+    public function downloadHBIfNotExists()
+    {
+        if(!$this->isFile("hb")) {
+            $this->pushLog("Скачиваю hashbackup");
+            CurlRequest::create()
+                ->setMethod("GET")
+                ->setUrl("https://www.hashbackup.com/download/hb-linux-64bit.tar.gz")
+                ->downloadTo("hb.tar.gz");
+
+            $this->shellExec("tar xzf hb.tar.gz");
+            unlink("hb.tar.gz");
+            if($this->isFile("hb")) {
+                $res=$this->shellExec("./hb");
+                if($res->isOk()) {
+                    $this->pushLog("Hashbackup успешно скачан", "green");
+                }
+            }
+        }
+
+        /*
+         * curl -L http://www.hashbackup.com/download/hb-linux-64bit.tar.gz\?attredirects\=0\&d\=1 -o hb.tar.gz
+           tar xzf hb.tar.gz
+           ./hb
+           rm hb.tar.gz
+         */
+    }
+    public function getLastBackupDir(): string
+    {
+        for($i=$this->maxIncrBackups;$i>0;$i--) {
+            $check="data/backup/db/mysql/incr{$i}";
+            if($this->isDir($check)) {
+                return $check;
+            }
+        }
+        $fullPath="data/backup/db/mysql/full";
+        if($this->isDir($fullPath)) {
+            return $fullPath;
+        }
+        return "";
+    }
+    public function localDirToContainerDir($dir)
+    {
+        if(!empty($dir)) {
+            return str_replace("data/backup/db/mysql/", "/backup/", $dir);
+        }
+        return "";
+    }
+    public function getNextBackupDir(): string
+    {
+        $fullPath="data/backup/db/mysql/full";
+        if($this->isDir($fullPath)) {
+            $prevWas = true;
+        } else {
+            $prevWas = false;
+        }
+        for($i=1;$i<=$this->maxIncrBackups;$i++) {
+            $check="data/backup/db/mysql/incr{$i}";
+            if(!$this->isDir($check)) {
+                if($prevWas) {
+                    return $check;
+                }
+            } else {
+                $prevWas=true;
+            }
+        }
+
+        $this->shellExec("rm -rf data/backup/db/mysql/*");
+        return $fullPath;
+    }
+    public function getPrepareSequence(): array
+    {
+        $sequence=[];
+        $last=$this->getLastBackupDir();
+        $full="data/backup/db/mysql/full";
+        $sequence[]=[
+            "target"=>$this->localDirToContainerDir($full),
+            "params"=>"--apply-log-only"
+        ];
+        for($i=1;$i<=$this->maxIncrBackups;$i++) {
+            $curIncr="data/backup/db/mysql/incr{$i}";
+            $nextIncr="data/backup/db/mysql/incr".($i+1);
+            if($this->isDir($curIncr)) {
+                $sequence[]=[
+                    "target"=>$this->localDirToContainerDir($full),
+                    "incr"=>$this->localDirToContainerDir($curIncr),
+                    "params"=>$this->isDir($nextIncr)?"--apply-log-only":"",
+                ];
+            }
+        }
+        return $sequence;
+    }
+    public function mysqlCopyBack($preview=false): bool
+    {
+        if(!$this->isEmptyDir("data/mysql/data")) {
+            $this->pushLog("Директория mysql базы не пустая. Удалить все внутри? Операция необратима [y/n]","red");
+            $isErase = readline("Удалить?");
+            if($isErase === "n") {
+                $this->pushLog("Операция восстановления прервана");
+                return false;
+            }
+        }
+        if(!$preview) {
+            $isRunning = $this->isContainerRunning("db");
+            if ($isRunning) {
+                $this->pushLog("Контейнер в mysql запущен. Останавливаю.");
+                $this->shellExec("docker compose stop db", false);
+                $this->shellExec("rm -rf data/mysql/data/*");
+            }
+        }
+        $res=$this->shellExec("docker compose run dbbackup xtrabackup --copy-back --target-dir=/backup/full ".($preview?"--datadir=/var/lib/mysql_preview":""), false);
+        if($res->isOk()) {
+            $this->pushLog("Восстановление mysql успешно завершено","green");
+            if(!$preview) {
+                if (!empty($isRunning)) {
+                    $this->pushLog("Запускаю mysql контейнер, так как он был запущен");
+                    $this->shellExec("docker compose up -d --no-deps db", false);
+                }
+            }
+        } else {
+            $this->pushLog($res->getArrRetAsString());
+            $this->pushLog("Ошибка восстановление mysql","red");
+            return false;
+        }
+
+        return true;
+    }
+    public function mysqlPrepareBackup(): bool
+    {
+        $sequence=$this->getPrepareSequence();
+        foreach ($sequence as $part) {
+            //xtrabackup --prepare --apply-log-only --target-dir=/data/backups/base \
+            //--incremental-dir=/data/backups/inc1
+            $log="xtrabackup_restore.log";
+            $addLog=" 1> {$log} 2> {$log}";
+            if(!empty($part["incr"])) {
+                $this->pushLog("накатываю инкрементальную часть {$part["incr"]}");
+                $ret = $this->shellExec("docker compose run dbbackup xtrabackup --prepare {$part["params"]} --target-dir={$part["target"]} --incremental-dir={$part["incr"]} {$addLog}", false);
+                if ($ret->isOk()) {
+                    $this->pushLog("Успешно накатили {$part["incr"]}", "green");
+                } else {
+                    $this->pushLog(file_get_contents($log));
+                    $this->pushLog("Ошибка!", "red");
+                    return false;
+                    break;
+                }
+            } else {
+                $this->pushLog("Подготавливаю главную часть {$part["target"]}");
+                $ret = $this->shellExec("docker compose run dbbackup xtrabackup --prepare {$part["params"]} --target-dir={$part["target"]}  {$addLog}", false);
+                if ($ret->isOk()) {
+                    $this->pushLog("Успешно подготовили {$part["target"]}", "green");
+                } else {
+                    $this->pushLog(file_get_contents($log));
+                    $this->pushLog("Ошибка!", "red");
+                    return false;
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+    public function mysqlBackup(): bool
+    {
+        $incrMaxNums=7;
+
+        $env = $this->getEnvData();
+        $xtraBackupLog = "last_xtrabackup.log";
+        $toLog=" 1> {$xtraBackupLog} 2> {$xtraBackupLog}";
+//        $toLog="";
+        $lastBackup=$this->getLastBackupDir();
+        $nextBackupDir=$this->getNextBackupDir();
+        if($nextBackupDir === "data/backup/db/mysql/full") {
+            $lastBackup="";
+        }
+
+        $lastBackupContainer=$this->localDirToContainerDir($lastBackup);
+        $nextBackupDirContainer=$this->localDirToContainerDir($nextBackupDir);
+        if($lastBackup && $lastBackup!==$nextBackupDir) {
+            if(!$this->isDir($nextBackupDir)) {
+                mkdir($nextBackupDir);
+                $this->shellExec("chown 1001:1001 {$nextBackupDir}");
+            }
+            $this->pushLog("Запускаю инкрементальное резервное копирование при помощи xtrabackup. Лог тут: {$xtraBackupLog}");
+
+            $res = $this->shellExec("docker compose run dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir={$nextBackupDirContainer} --incremental-basedir={$lastBackupContainer} {$toLog}", true);
+            if($res->isOk()) {
+                $backupLog = file_get_contents($xtraBackupLog);
+                if (mb_strpos($backupLog, "completed OK!") !== false) {
+                    $this->pushLog("Инкрементальное резервное копирование mysql завершено","green");
+                    return true;
+                } else {
+                    $this->pushLog($backupLog);
+                    $this->pushLog("Инкрементальное резервное копирование mysql завершено с ошибкой","red");
+                    $this->shellExec("rm -rf {$nextBackupDir}");
+                }
+
+            } else {
+                $backupLog = file_get_contents($xtraBackupLog);
+                $this->pushLog($backupLog);
+                $this->pushLog("Инкрементальное резервное копирование mysql завершено с ошибкой","red");
+                $this->shellExec("rm -rf {$nextBackupDir}");
+            }
+        } else {
+//            $this->shellExec("rm -rf data/backup/db/mysql/full/*");
+            $this->pushLog("Запускаю резервное копирование при помощи xtrabackup. Лог тут: {$xtraBackupLog}");
+            $res = $this->shellExec("docker compose run dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir=/backup/full 1> {$xtraBackupLog} 2> {$xtraBackupLog}", false);
+            if (!$res->isOk()) {
+                $backupLog = file_get_contents($xtraBackupLog);
+                $this->pushLog($backupLog);
+                $this->pushLog("Ошибка резервного копирования mysql", "red");
+                $this->shellExec("rm -rf /backup/full");
+            } else {
+                $backupLog = file_get_contents($xtraBackupLog);
+                if (mb_strpos($backupLog, "completed OK!") !== false) {
+                    $this->pushLog("Резервное копирование mysql успешно завершено","green");
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    public function mongoDbBackup(): bool
+    {
+        $mongoLog="last_mongo_backup.log";
+        $ret = $this->shellExec("docker compose exec mongo mongodump --oplog -o /backup 1> {$mongoLog} 2> {$mongoLog}");
+        if($ret->isOk()) {
+            $this->pushLog(file_get_contents($mongoLog));
+            $this->pushLog("Резервная копия mongo успешно сделана","green");
+            return true;
+        } else {
+            $this->pushLog(file_get_contents($mongoLog));
+            $this->pushLog("Резервная копия mongo завершилась с ошибкой" ,"red");
+        }
+        return false;
+    }
+    public function filesBackup(): bool
+    {
+        $hbLog="last_hashbackup.log";
+        $excludeData=[
+            "elasticsearch",
+            "hb_cache",
+            "mongo",
+            "mysql"
+        ];
+        $excludeRoot=[
+            "conf_for_copy",
+            "data",
+            ".git",
+            "backup.lock"
+        ];
+        $backupList=[
+            "data/mysql/my.cnf.d",
+            "data/elasticsearch/stemmer_override.txt",
+            "data/elasticsearch/synonyms.txt",
+        ];
+        foreach (new DirectoryIterator('data/') as $fileInfo) {
+            if ($fileInfo->isDot()) continue;
+            if(!in_array($fileInfo->getFilename(), $excludeData)) {
+                $backupList[]="data/{$fileInfo->getFilename()}";
+            }
+        }
+        foreach (new DirectoryIterator('./') as $fileInfo) {
+            if ($fileInfo->isDot()) continue;
+            if (!in_array($fileInfo->getFilename(), $excludeRoot)) {
+                $backupList[] = "{$fileInfo->getFilename()}";
+            }
+        }
+
+        $dirsList=implode(" ", $backupList);
+        $this->pushLog("Начинаю резервное копирование файлов. Лог: {$hbLog}");
+        $toLog="1>{$hbLog} 2>{$hbLog}";
+        $toLogAppend="1>>{$hbLog} 2>>{$hbLog}";
+//        $toLog="";
+//        $toLogAppend="";
+        $res=$this->shellExec("./hb backup -c {$this->hbDir} {$dirsList} {$toLog}");
+        if($res->isOk()) {
+            $this->pushLog("Резервное копирование файлов успешно завершено","green");
+            $this->pushLog("Начинаю retain");
+            $res=$this->shellExec("./hb retain -c {$this->hbDir} -s1h7d4w3m {$toLogAppend}");
+            if($res->isOk()) {
+                $this->pushLog("Операция retain успешно завершена","green");
+            } else {
+                $this->pushLog("Операция retain завершилась с ошибкой","red");
+            }
+        }
+        return true;
+    }
+    public function prepareDirs(): void
+    {
+        if($this->isDir("data/backup/db/mongo")) {
+            $this->shellExec("chown root:root data/backup/db/mysql");
+        }
+        if($this->isDir("data/backup/db/mysql")) {
+            $this->shellExec("chown 1001:1001 data/backup/db/mysql");
+        }
+    }
+    public function prepareDisaster():void
+    {
+        if(true/*!$this->isFile("disaster_restore.php")*/) {
+            $data=[
+                "hb_key"=>file_get_contents("data/hb_cache/key.conf"),
+                "hb_dest"=>file_get_contents("data/hb_cache/dest.conf"),
+                "dir"=>__DIR__,
+            ];
+            $cont=[
+                '#!/usr/bin/env php',
+                '<?php',
+                '$data='.var_export($data,true).';',
+                'array_shift($argv);',
+                '$eol = PHP_EOL . "\r";',
+                'if (empty($argv)) {',
+                '    echo "Файл предназначен для восстановления полной потери данных в {$data["dir"]}. Продолжаем? [y/n]" . $eol;',
+                '    $answer = readline("Ваш ответ: ");',
+                '}',
+                '',
+                'if(!empty($argv) || $answer === "y") {',
+                '    if (empty($argv)) {',
+                '        $userId = intval(shell_exec("id -u"));',
+                '        if ($userId !== 0) {',
+                '            passthru("sudo ./disaster_restore.php {$userId}");',
+                '        } else {',
+                '            die("Скрипт должен быть запущен от обычного пользователя");',
+                '        }',
+                '    } else {',
+                '        $userId=$argv[0];',
+                '',
+                '        mkdir("data");',
+                '        mkdir("data/hb_cache", 0700, true);',
+                '        file_put_contents("data/hb_cache/dest.conf", $data["hb_dest"]);',
+                '        file_put_contents("data/hb_cache/key.conf", $data["hb_key"]);',
+                '        passthru("chmod 0700 data/hb_cache/dest.conf");',
+                '        passthru("chmod 0700 data/hb_cache/key.conf");',
+                '',
+                '        echo "Скачиваю hashbackup".$eol;',
+                '        $hbInstall=file_get_contents("https://www.hashbackup.com/download/hb-linux-64bit.tar.gz");',
+                '        file_put_contents("hb.tar.gz", $hbInstall);',
+                '        passthru("tar xzf hb.tar.gz");',
+                '        unlink("hb.tar.gz");',
+                '        shell_exec("chmod +x hb");',
+                '        passthru("./hb");',
+                '        echo "Начинаю восстановление".$eol;',
+                '        $exitCode=0;',
+                '        passthru("./hb recover -c data/hb_cache --force", $exitCode);',
+                '        passthru("./hb selftest -c data/hb_cache", $exitCode);',
+                '        if(empty($exitCode)) {',
+                '            passthru("yes | ./hb get -c data/hb_cache --orig ".__DIR__);',
+                '            passthru("./control.php {$userId} backup disaster_restore");',
+                '            unlink("data/hb_cache/testonly.conf");',
+                '        }',
+                '    }',
+                '}',
+            ];
+            file_put_contents("disaster_restore.php",implode(PHP_EOL, $cont));
+            $this->shellExec("chmod 0700 disaster_restore.php");
+        }
+    }
+    public function isBackupLocked(): bool
+    {
+        return $this->isFile("backup.lock");
+    }
+    public function unlockBackup(): void
+    {
+        unlink("backup.lock");
+    }
+    public function lockBackup(): void
+    {
+        touch("backup.lock");
+    }
+    public function checkIsReady(): bool
+    {
+        if(!$this->isFile("data/hb_cache/dest.conf")) {
+            return false;
+        }
+        if(!$this->isFile("data/hb_cache/key.conf")) {
+            return false;
+        }
+        return true;
+    }
+    public function shutdown()
+    {
+        $this->unlockBackup();
+        $this->pushLog("Пока!","green");
+    }
+    public function run()
+    {
+        if($this->isBackupLocked()) {
+            $this->pushLog("Резервное копирование заблокировано (может оно в процессе?)", "red");
+            return;
+        }
+        register_shutdown_function([$this, "shutdown"]);
+        pcntl_signal(SIGINT,[$this, "shutdown"]);
+        $this->lockBackup();
+
+        if (count($this->args) <= 1) {
+            $this->pushLog("Нечего делать");
+            return;
+        }
+        $this->downloadHBIfNotExists();
+        $this->initHbCache();
+        $this->prepareDirs();
+        if (!empty($this->args[0])) {
+            switch ($this->args[1]) {
+                case "unmount":
+                    if($this->isDir("backup_mount")) {
+                        $this->pushLog("Убираю монтирование бекапа в backup_mount.");
+                        $this->shellExec("fusermount -u backup_mount");
+                        rmdir("backup_mount");
+                    } else {
+                        $this->pushLog("Похоже бекап не смонтирован","red");
+                    }
+                    break;
+                case "mount":
+                    if(!$this->isDir("backup_mount")) {
+                        mkdir("backup_mount");
+                    }
+                    $this->pushLog("Монтирую  бекап в backup_mount. Не забудьте выполнить ./control.php backup unmount.");
+                    $ret=$this->shellExec("./hb mount -a -c {$this->hbDir} -f backup_mount > /dev/null 2>&1 &");
+                    if($ret->isOk()) {
+                        $this->pushLog("Успех!","green");
+                    }
+                    break;
+                case "versions":
+                    $this->shellExec("./hb versions -c {$this->hbDir}");
+                    break;
+                case "disaster_restore":
+                    passthru("./control.php {$this->getUserId()} backup restore db");
+                    $preparer=DockerUpriverServerPreparer::create();
+                    $preparer->prepareDirs("elastic");
+                    $preparer->prepareConfigs("elastic");
+                    $preparer->prepareDirs("mongo");
+                    $preparer->prepareConfigs("mongo");
+                    $res=$this->shellExec("docker compose up -d --no-deps mongo");
+                    if($res->isOk()) {
+                        sleep(10);
+                        $this->shellExec("docker compose exec mongo mongorestore --oplogReplay /backup");
+                    }
+                    $this->shellExec("docker compose down");
+
+                    break;
+                case "db_preview":
+                    $version=$this->args[2] ?? "";
+                    $this->pushLog("Останавливаю базу данных для превью");
+                    $this->shellExec("docker compose --profile db_backup_preview down", false);
+
+                    $this->pushLog("Удаляю текущий бекап mysql (из-за этого следующий бекап будет полным)");
+                    $this->shellExec("rm -rf data/backup/db/mysql");
+                    $this->pushLog("Удаляю текущий предпросмотр mysql");
+                    $this->shellExec("rm -rf data/mysql_backup_preview");
+                    $this->pushLog("Получаю файлы ".(__DIR__."/data/backup/db/mysql"));
+                    $addVer=$version?" -r {$version}":"";
+                    $res=$this->shellExec("./hb get -c {$this->hbDir} {$addVer} --orig ".__DIR__."/data/backup/db/mysql", false, true);
+                    if($res->isOk()) {
+                        $ret=$this->mysqlPrepareBackup();
+                        if($ret) {
+                            DockerUpriverServerPreparer::create()
+                                ->prepareDirs("db_backup_preview");
+                            $ret = $this->mysqlCopyBack(true);
+                            if ($ret) {
+                                $this->shellExec("rm -rf data/backup/db/mysql/*");
+                                $this->pushLog("База данных mysql успешно восстановлена для предпросмотра", "green");
+                                $this->pushLog("Запускаю БД. Нажмите Ctrl+C для выхода", "green");
+                                $this->shellExec("docker compose --profile db_backup_preview up");
+                            } else {
+                                $this->shellExec("Удаляю подготовленную резервную копию mysq. Следующая резервная копия будет полной.");
+                                $this->shellExec("rm -rf data/backup/db/mysql/*");
+                            }
+                        } else {
+                            $this->pushLog("Подготовительный этап восстановления базы данных mysql завершен с ошибкой","red");
+                        }
+                    }
+
+                    break;
+                case "restore":
+                    $version=$this->args[3] ?? "";
+                    $ex=explode(":", $this->args[2]);
+                    $secondParam=$ex[0];
+                    if($secondParam === "data" || $this->args[2] === "all") {
+//                        $this->pushLog("Удаляю текущий бекап mysql (из-за этого следующий бекап будет полным)");
+//                        $this->shellExec("rm -rf data/backup/db/mysql");
+//                        $this->pushLog("Удаляю текущий предпросмотр mysql");
+//                        $this->shellExec("rm -rf data/mysql_backup_preview");
+                        $addVer=$version?" -r {$version}":"";
+                        $dir="/data";
+                        if(!empty($ex[1])) {
+                            $dir="{$dir}{$ex[1]}";
+                        } else {
+                            $dir="{$dir}/vhosts";
+                        }
+                        $this->pushLog("Получаю файлы ".(__DIR__.$dir));
+                        $res=$this->shellExec("yes | ./hb get -c {$this->hbDir} {$addVer} --delete --orig ".__DIR__."{$dir}", false, true);
+                        if($res->isOk()) {
+                            $this->pushLog("Восстановление {$dir} прошло успешно","green");
+                        } else {
+                            $this->pushLog($res->getArrRetAsString());
+                            $this->pushLog("Восстановление {$dir} завершилось с ошибкой","red");
+
+                        }
+                    }
+                    if($secondParam === "db" || $this->args[2] === "all") {
+                        $this->pushLog("Удаляю текущий бекап mysql (из-за этого следующий бекап будет полным)");
+                        $this->shellExec("rm -rf data/backup/db/mysql");
+                        $this->pushLog("Получаю файлы ".(__DIR__."/data/backup/db/mysql"));
+                        $addVer=$version?" -r {$version}":"";
+//                        die("./hb get -c {$this->hbDir} {$addVer} --orig ".__DIR__."/data/backup/db/mysql");
+                        $res=$this->shellExec("./hb get -c {$this->hbDir} {$addVer} --orig ".__DIR__."/data/backup/db/mysql", false, true);
+                        if($res->isOk()) {
+                            $ret=$this->mysqlPrepareBackup();
+                            if($ret) {
+                                DockerUpriverServerPreparer::create()
+                                    ->prepareDirs("db");
+                                $ret = $this->mysqlCopyBack();
+                                if ($ret) {
+                                    $this->shellExec("rm -rf data/backup/db/mysql/*");
+                                    $this->pushLog("База данных mysql успешно восстановлена", "green");
+                                }
+                            } else {
+                                $this->pushLog("Подготовительный этап восстановления базы данных mysql завершен с ошибкой","red");
+                            }
+                        } else {
+                            $this->shellExec($res->getArrRetAsString());
+                            $this->pushLog("Ошибка восстановления базы данных","red");
+                        }
+                    }
+                    break;
+                case "prepare_disaster":
+                    $this->prepareDisaster();
+                    break;
+                case "backup":
+                    $ret=$this->checkIsReady();
+                    if(!$ret) {
+                        $this->pushLog("Резервное копирование не настроено", "red");
+                        return;
+                    }
+                    $this->prepareDisaster();
+
+                    $ret=$this->mysqlBackup();
+                    if(!$ret) {
+                        $this->pushLog("Резервное копирование mysql завершилось с ошибкой","red");
+                        return;
+                    }
+
+                    $ret=$this->mongoDbBackup();
+                    if(!$ret) {
+                        $this->pushLog("Резервное копирование mongo завершилось с ошибкой","red");
+                        return;
+                    }
+
+                    $ret=$this->filesBackup();
+                    if(!$ret) {
+                        $this->pushLog("Резервное копирование файлов завершилось с ошибкой","red");
+                        return;
+                    }
+
+                    $this->pushLog("Резервное копирование завершено","green");
+
+                    break;
+                case "add_destination":
+                    $this->pushLog("Введите тип удаленного хранилища:");
+                    $this->pushLog("1 - ssh");
+                    $this->pushLog("2 - backblaze b2");
+                    $this->pushLog("3 - yandex cloud");
+
+                    $type = readline("Хранилище: ");
+                    switch ($type) {
+                        case "1":
+                            $this->initSsh();
+                            break;
+                        case "2":
+                            $this->initB2();
+                            break;
+                        case "3":
+                            $this->initYandex();
+                            break;
+                    }
+
+                    break;
+            }
+        }
+    }
+}
+class DockerUpriverServerCertbot extends DockerUpriverServerBase {
+    private function getNginxSslCfg(array $domains): string
+    {
+        $domainsStr=implode(" ", $domains);
+        $nginxCfg = [
+            "server {",
+            '  set $sname \''.$domains[0].'\';',
+            "  server_name {$domainsStr};",
+            "  ssl_certificate /etc/letsencrypt/live/{$domains[0]}/fullchain.pem;",
+            "  ssl_certificate_key /etc/letsencrypt/live/{$domains[0]}/privkey.pem;",
+            "  location /.well-known/acme-challenge/ {",
+            "    root /var/www/certbot;",
+            "  }",
+            "  include 'conf/enable_https.conf';",
+            "}",
+        ];
+        return implode(PHP_EOL, $nginxCfg);
+    }
+    public function run()
+    {
+        if (count($this->args) <= 1) {
+            $this->pushLog("Нечего делать");
+            return;
+        }
+        if (!empty($this->args[0])) {
+
+            if (!$this->isContainerRunning($this->args[0])) {
+                $this->pushLog("Контейнер не запущен", "red");
+                return;
+            }
+            switch ($this->args[1]) {
+                case "register":
+                    $res=$this->shellExec("docker compose exec certbot certbot --agree-tos --email {$this->args[2]}",false, true);
+                    if($res->isOk()) {
+                        $this->pushLog("Операция прошла успешно, теперь вы можете получать сертификаты","green");
+                    } else {
+                        $this->pushLog($res->getArrRetAsString());
+                        $this->pushLog("Операция завершилась с ошибкой","red");
+                    }
+                    break;
+                case "setup_cloudflare":
+                    $cfgPath="data/certbot/secret/cloudflare.ini";
+                    if($this->isFile($cfgPath)) {
+                        $this->pushLog("Cloudflare уже настроен. Продолжение затрет текущую конфигурацию.","red");
+                    }
+
+                    //dns_cloudflare_api_token =
+                    $this->pushLog("Введите ключ у которого есть доступ к домен, сертификат к которому вы хотите получить.");
+                    $this->pushLog("Создать вы его можете на странице: https://dash.cloudflare.com/profile/api-tokens");
+                    $token = readline("Токен:");
+                    echo PHP_EOL."\r";
+                    $this->pushLog("Введен токен: {$token}");
+                    $resp=CurlRequest::create()
+                        ->setMethod("GET")
+                        ->setUrl("https://api.cloudflare.com/client/v4/user/tokens/verify")
+                        ->addHeaders([
+                            "Content-Type: application/json",
+                            "Authorization: Bearer {$token}",
+                        ])
+                        ->callResponse();
+                    $json = $resp->getBodyAsJson();
+                    if($json["success"] === true) {
+                        $this->pushLog("Токен в порядке, создаю файл: {$cfgPath}","green");
+                        $this->mkdir(["data/certbot/secret", 0700]);
+                        $ret = file_put_contents($cfgPath, "dns_cloudflare_api_token = {$token}");
+                        if($ret) {
+                            $this->pushLog("Файл успешно записан","green");
+                        }
+                    } else {
+                        $this->pushLog("Токен введен с ошибкой", "red");
+                    }
+                    break;
+                case "add":
+                case "add_cloudflare":
+                    $success=false;
+                    $domains = array_slice($this->args, 2, count($this->args)-2);
+                    if(empty($domains)) {
+                        $this->pushLog("Не передано ни одного домена", "red");
+                    } else {
+                        $domainsStr=" -d ".implode(" -d ", $domains);
+
+                        $addParams=" --webroot -w /var/www/certbot";
+                        if($this->args[1] === "add_cloudflare") {
+                            $addParams=" --dns-cloudflare --dns-cloudflare-credentials /secret/cloudflare.ini ";
+                        }
+                        $cmd="docker compose exec certbot certbot -n --agree-tos certonly {$domainsStr} {$addParams}";
+
+                        $res=$this->shellExec($cmd,true);
+                        if($res->isOk()) {
+                            $success=true;
+                            $this->pushLog("Сертификат успешно получен","green");
+                        } else {
+                            if(strpos( $res->getArrRetAsString(), "You should register before running non-interactively") !== false) {
+                                $this->pushLog("Введите емайл, для получения уведомлений об окончании срока действия сертификатов:");
+                                $email = readline("Ваш email:");
+                                if($email) {
+                                    echo PHP_EOL."\r";
+                                    $this->pushLog("Введенный email: {$email}");
+                                    $cmd .= " -m \"{$email}\"";
+                                    $res=$this->shellExec($cmd, false, true);
+                                    if($res->isOk()) {
+                                        $success=true;
+                                        $this->pushLog("Сертификат успешно получен","green");
+                                    } else {
+                                        $this->pushLog($res->getArrRetAsString());
+                                        $this->pushLog("Операция завершилась с ошибкой","red");
+                                    }
+                                } else {
+                                    $this->pushLog("Емайл не введен, получение сертификата  невозможно", "red");
+                                }
+                            } else {
+                                $this->pushLog($res->getArrRetAsString());
+                                $this->pushLog("Операция завершилась с ошибкой", "red");
+                            }
+
+                        }
+                        if($success) {
+                            $nginxCfg=$this->getNginxSslCfg($domains);
+                            $confPath="data/nginx/conf.d/{$domains[0]}.conf";
+                            if(!$this->isFile($confPath)) {
+                                $this->pushLog("Записываю конфиг для nginx: {$confPath}");
+                                $ret = file_put_contents($confPath, $nginxCfg);
+                                if($ret) {
+                                    $vhostPath="data/vhosts/{$domains[0]}";
+                                    if ($this->isDir("data/vhosts/{$domains[0]}")) {
+                                        $toHttps = "data/vhosts/{$domains[0]}/.to_https";
+                                        $this->pushLog("Создаю файл для https редиректов: {$toHttps}");
+                                        touch($toHttps);
+                                        $env = $this->getEnvData();
+                                        $this->shellExec("chown {$env["PHP_USER"]}:{$env["PHP_GROUP"]} $toHttps");
+                                        $this->pushLog("Перезагружаю конфигурацию nginx");
+                                        $this->shellExec("./control.php {$this->getUserId()} nginx reload");
+                                    } else {
+                                        $this->pushLog("Файл для редиректов не создан, так как не найдена дирректория {$vhostPath}");
+                                    }
+                                } else {
+                                    $this->pushLog("Не получилось записать конфиг nginx", "red");
+                                }
+                            } else {
+                                $this->pushLog("Конфиг nginx уже был создан. Затирать его не будем.", "green");
+                            }
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+}
+
+array_shift($argv);
+DockerUpriverServer::create()
+    ->setArgs($argv)
+    ->run();

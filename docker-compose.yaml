@@ -8,7 +8,7 @@ x-logging:
 
 services:
   dbbackup:
-    image: percona/percona-xtrabackup
+    image: percona/percona-xtrabackup:8.0.35
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_USER: ${MYSQL_USER}
@@ -17,15 +17,19 @@ services:
     container_name: percona-backup
 #    command: --sql_mode=""
     logging: *default-logging
+    profiles:
+      - manual
     cap_add:
       - SYS_NICE  # CAP_SYS_NICE
     volumes:
       - ./data/mysql/log:/var/log/mysql:rw
       - ./data/mysql/data:/var/lib/mysql:rw
       - ./data/mysql/my.cnf.d:/etc/my.cnf.d:ro
+      - ./data/mysql_backup_preview/log:/var/log/mysql_preview:rw
+      - ./data/mysql_backup_preview/data:/var/lib/mysql_preview:rw
       - ./data/backup/db/mysql:/backup:rw
   db:
-    image: percona:ps-8.0
+    image: percona:ps-8.0.35-27
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_USER: ${MYSQL_USER}
@@ -41,7 +45,25 @@ services:
       - ./data/mysql/log:/var/log/mysql:rw
       - ./data/mysql/data:/var/lib/mysql:rw
       - ./data/mysql/my.cnf.d:/etc/my.cnf.d:ro
-
+    profiles:
+      - main
+  db_backup_preview:
+    image: percona:ps-8.0.35-27
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_USER: ${MYSQL_USER}
+    cap_add:
+      - SYS_NICE
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:13306:3306"
+    volumes:
+      - ./data/mysql_backup_preview/log:/var/log/mysql:rw
+      - ./data/mysql_backup_preview/data:/var/lib/mysql:rw
+      - ./data/mysql_backup_preview/my.cnf.d:/etc/my.cnf.d:ro
+    profiles:
+      - db_backup_preview
   nginx:
     user: root:root
     image: nginx
@@ -53,6 +75,8 @@ services:
       - "172.17.0.1:8111:8111"
     command: "/bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g \"daemon off;\"'"
     logging: *default-logging
+    profiles:
+      - main
     volumes:
       - ./data/nginx/conf.d:/etc/nginx/conf.d:ro
       - ./data/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
@@ -72,6 +96,8 @@ services:
       - "127.0.0.1:9900:9900"
     volumes:
       - ./data/haproxy:/usr/local/etc/haproxy:ro
+    profiles:
+      - main
     links:
       - php8
       - php8_backup
@@ -83,18 +109,22 @@ services:
       - "127.0.0.1:11211:11211"
     restart: always
     logging: *default-logging
+    profiles:
+      - main
 
   redis:
     user: root:root
-    image: redis:5-buster
+    image: docker.dragonflydb.io/dragonflydb/dragonfly
     container_name: redis
     privileged: true
+    profiles:
+      - main
     sysctls:
       net.core.somaxconn: '1024'
     volumes:
       - ./data/redis:/data
       - ./data/redis/conf/:/etc/redis/
-    entrypoint: "redis-server /etc/redis/redis.conf"
+    entrypoint: "dragonfly /etc/redis/redis.conf"
 #    ports:
 #      - "127.0.0.1:6379:6379"
     restart: always
@@ -104,6 +134,8 @@ services:
     extends:
       service: php8
       file: docker-compose.templates.yaml
+    profiles:
+      - main
     container_name: php8
 
   php8_backup:
@@ -111,6 +143,8 @@ services:
       service: php8
       file: docker-compose.templates.yaml
     container_name: php8_backup
+    profiles:
+      - main
     entrypoint: php-fpm
 
   certbot:
@@ -122,6 +156,8 @@ services:
     restart: unless-stopped
     entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
     logging: *default-logging
+    profiles:
+      - main
     volumes:
       - ./data/certbot/log:/var/log
       - ./data/certbot/conf:/etc/letsencrypt:rw
@@ -131,6 +167,8 @@ services:
   rabbitmq:
     image: rabbitmq:latest
     container_name: rabbitmq
+    profiles:
+      - main
     environment:
       - RABBITMQ_FEATURE_FLAGS=classic_mirrored_queue_version
       - RABBITMQ_NODE_TYPE=queue-disc
@@ -156,6 +194,8 @@ services:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
     container_name: mongo
+    profiles:
+      - main
     ports:
       - "127.0.0.1:27017:27017"
     entrypoint: mongod --bind_ip_all --replSet upriver
@@ -170,6 +210,8 @@ services:
       dockerfile: ./ElasticDockerfile
     container_name: elastic
     logging: *default-logging
+    profiles:
+      - main
     environment:
       - bootstrap.memory_lock=true
       - discovery.type=single-node
