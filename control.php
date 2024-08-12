@@ -847,7 +847,8 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 }
             }
         }
-        $this->shellExec("docker compose stop {$code}", false);
+        $this->shellExec("docker compose down", false);
+//        $this->shellExec("docker compose stop {$code}", false);
         return false;
     }
     public function run()
