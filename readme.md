@@ -17,7 +17,8 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/too
 # Подготовка
 Выполнить скрипт подготовки контейнеров
 ```
-git clone 
+git clone git@github.com:Vallefor/upriver-server.git
+cd upriver-server
 ./control.php prepare
 ```
 # Прочее
