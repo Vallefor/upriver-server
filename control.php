@@ -2243,7 +2243,7 @@ class DockerUpriverServerCertbot extends DockerUpriverServerBase {
                         if($this->args[1] === "add_cloudflare") {
                             $addParams=" --dns-cloudflare --dns-cloudflare-credentials /secret/cloudflare.ini ";
                         }
-                        $cmd="docker compose exec certbot certbot -n --agree-tos certonly {$domainsStr} {$addParams}";
+                        $cmd="docker compose exec certbot certbot -n --agree-tos --expand certonly {$domainsStr} {$addParams}";
 
                         $res=$this->shellExec($cmd,true);
                         if($res->isOk()) {
