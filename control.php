@@ -312,6 +312,38 @@ class DockerUpriverServerBase
     {
         return new static();
     }
+    public function runShellOncePer(string $modifier, string $code, string $cmd): null|DockerUpriverServerShellResult
+    {
+        $date = new DateTime();
+        $jsonFile = "data.json";
+        $shellResult=null;
+        if (!$this->isFile($jsonFile)) {
+            $json = [
+                "runner" => [
+                    $code => $date->format("Y-m-d H:i:s")
+                ]
+            ];
+            file_put_contents($jsonFile, json_encode($json, JSON_PRETTY_PRINT));
+            $shellResult = $this->shellExec($cmd,false);
+        } else {
+            $json = json_decode(file_get_contents($jsonFile), true);
+            $last = !empty($json["runner"][$code]) ? $json["runner"][$code] : false;
+            if (!$last) {
+                $json["runner"][$code] = (new DateTime())->format("Y-m-d H:i:s");
+                $shellResult = $this->shellExec($cmd,false);
+            } else {
+                $lastDate = new DateTime($last);
+                $lastDate->modify("+{$modifier}");
+
+                if ($lastDate < (new DateTime())) {
+                    $json["runner"][$code] = (new DateTime())->format("Y-m-d H:i:s");
+                    $shellResult = $this->shellExec($cmd,false);
+                }
+            }
+            file_put_contents($jsonFile, json_encode($json, JSON_PRETTY_PRINT));
+        }
+        return $shellResult;
+    }
     public function mkdir(array|string $dirsArr, $perm=0755, $chown=null)
     {
         if(!is_array($dirsArr)) {
@@ -907,25 +939,27 @@ class DockerUpriverServerNotify extends DockerUpriverServerBase
     public function sendNotificationOncePer(string $modifier, string $code, string $str): void
     {
         $date = new DateTime();
-        $jsonFile = "notifier.json";
+        $jsonFile = "data.json";
         if (!$this->isFile($jsonFile)) {
             $json = [
-                $code => $date->format("Y-m-d H:i:s")
+                "notifier"=>[
+                    $code => $date->format("Y-m-d H:i:s")
+                ]
             ];
             file_put_contents($jsonFile, json_encode($json, JSON_PRETTY_PRINT));
             $this->sendNotification($str);
         } else {
             $json = json_decode(file_get_contents($jsonFile), true);
-            $last = !empty($json[$code]) ? $json[$code] : false;
+            $last = !empty($json["notifier"][$code]) ? $json["notifier"][$code] : false;
             if (!$last) {
-                $json[$code] = (new DateTime())->format("Y-m-d H:i:s");
+                $json["notifier"][$code] = (new DateTime())->format("Y-m-d H:i:s");
                 $this->sendNotification($str);
             } else {
                 $lastDate = new DateTime($last);
                 $lastDate->modify("+{$modifier}");
 
                 if ($lastDate < (new DateTime())) {
-                    $json[$code] = (new DateTime())->format("Y-m-d H:i:s");
+                    $json["notifier"][$code] = (new DateTime())->format("Y-m-d H:i:s");
                     $this->sendNotification($str);
                 }
             }
@@ -1339,6 +1373,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     {
         $this->notifier=DockerUpriverServerNotify::create();
     }
+
     public function sendNotification(string $str)
     {
         $this->notifier->sendNotification($str);
@@ -2073,6 +2108,15 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
 
                     $this->notifier->sendNotificationOncePer("7 days", "backup","Резервное копирование завершено");
                     $this->pushLog("Резервное копирование завершено","green");
+                    if($res=$this->runShellOncePer("1 day","hashbackup_upgrade","./hb upgrade")) {
+                        if($res->isOk()) {
+                            $this->pushLog("Обновление Hashbackup успешно выполнено","green");
+                        } else {
+                            $this->pushLog("Обновление Hashbackup не удалось","green");
+                        }
+                    } else {
+                        $this->pushLog("Еще не время обновлять Hashbackup");
+                    }
 
                     break;
                 case "add_destination":
