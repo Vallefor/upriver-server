@@ -484,6 +484,8 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
     {
         if(!$this->isFile(".env")) {
             $this->pushLog("Создаю .env файл", "green");
+            $ret=$this->shellExec("hostname");
+            $hostname=trim($ret->getArrRetAsString());
             $strtr=[
                 "db_password"=>$this->getRandomString(),
                 "redis_password"=>$this->getRandomString(),
@@ -493,6 +495,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 "rabbit_password"=>$this->getRandomString(),
                 "mongo_user"=>"root",
                 "mongo_password"=>$this->getRandomString(),
+                "instance_name"=>$hostname,
             ];
             $cur=file_get_contents("conf_for_copy/.env");
             $new = strtr($cur,$strtr);
