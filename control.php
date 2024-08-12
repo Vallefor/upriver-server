@@ -833,16 +833,20 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
         $this->pushLog("Пробую запустить контейнер {$code}");
         $ret=$this->shellExec("docker compose up -d {$code}", false);
         if($ret->isOk()) {
-            sleep(10);
-            $ret=$this->shellExec("docker compose ps --format json", false);
-            $arr=$ret->getArrRet();
-            foreach ($arr as $json) {
-                $decoded=json_decode($json, true);
-                if(!empty($decoded) && $decoded["Service"] === $code) {
-                    if($decoded["State"] === "running") {
-                        $this->pushLog("С контейнером [{$code}] все в порядке","green");
-                        $this->shellExec("docker compose down", false);
-                        return true;
+            $wait=120;
+            while($wait>0) {
+                $wait--;
+                sleep(1);
+                $ret = $this->shellExec("docker compose ps --format json", false);
+                $arr = $ret->getArrRet();
+                foreach ($arr as $json) {
+                    $decoded = json_decode($json, true);
+                    if (!empty($decoded) && $decoded["Service"] === $code) {
+                        if ($decoded["State"] === "running") {
+                            $this->pushLog("С контейнером [{$code}] все в порядке", "green");
+                            $this->shellExec("docker compose down", false);
+                            return true;
+                        }
                     }
                 }
             }
