@@ -1078,7 +1078,6 @@ class DockerUpriverServerHelp extends DockerUpriverServerBase {
         $this->pushLog($this->addDelimiter("certbot setup_cloudflare",  "настроить cloudflare"));
         $this->pushLog("-");
         $this->pushLog("backup","green");
-        $this->pushLog($this->addDelimiter("backup init",  "инициализировать бекап"));
         $this->pushLog($this->addDelimiter("backup versions",  "посмотреть версии бекапа"));
         $this->pushLog($this->addDelimiter("backup systemd install",  "добавить systemd сервис и таймер, для автоматического бекапа"));
         $this->pushLog($this->addDelimiter("backup backup",  "сделать бекап"));
@@ -1782,6 +1781,61 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         $this->prepareDirs();
         if (!empty($this->args[0])) {
             switch ($this->args[1]) {
+                case "systemd":
+                    if($this->args[2] === "install") {
+                        $timer=[
+                            "[Unit]",
+                            "Description=Upriver Server backup each 1 hour",
+                            "",
+                            "[Timer]",
+                            "OnBootSec=0min",
+                            "OnCalendar=0/01:00:00",
+                            "Unit=upriver-server-backup.service",
+                            "Persistent=true",
+                            "",
+                            "[Install]",
+                            "WantedBy=timers.target",
+                        ];
+                        $dir=__DIR__;
+                        $service=[
+                            "[Unit]",
+                            "Description=Upriver Server backup",
+                            "[Service]",
+                            "WorkingDirectory={$dir}",
+                            "ExecStart={$dir}/controll.php backup backup",
+                            "Type=oneshot",
+                        ];
+                        $this->pushLog("Создаю файлы upriver-server-backup.timer и upriver-server-backup.service");
+                        file_put_contents("/lib/systemd/system/upriver-server-backup.timer", implode(PHP_EOL, $timer));
+                        file_put_contents("/lib/systemd/system/upriver-server-backup.service", implode(PHP_EOL, $service));
+                        $this->pushLog("Перезагружаю демона");
+                        $ret=$this->shellExec("systemctl daemon-reload", false);
+                        if($ret->isOk()) {
+                            $this->pushLog("Включаю и запускаю таймер");
+                            $ret = $this->shellExec("systemctl enable upriver-server-backup.timer", false);
+                            if($ret->isOk()) {
+                                $ret = $this->shellExec("systemctl start upriver-server-backup.timer", false);
+                            }
+                        }
+                        if($ret->isOk()) {
+                            $this->pushLog("Автоматический запуск резервного копирования успешно настроен", "green");
+                        } else {
+                            $this->pushLog("Ошибка!", "red");
+                        }
+                    }
+                    if($this->args[2] === "remove") {
+                        $this->pushLog("Выключаю и останавливаю таймер");
+                        $ret=$this->shellExec("systemctl disable upriver-server-backup.timer", false);
+                        if($ret->isOk()) {
+                            $ret = $this->shellExec("systemctl stop upriver-server-backup.timer", false);
+                        }
+                        if($ret->isOk()) {
+                            $this->pushLog("Автоматический запуск резервного копирования успешно удален", "green");
+                        } else {
+                            $this->pushLog("Ошибка!", "red");
+                        }
+                    }
+                    break;
                 case "unmount":
                     if($this->isDir("backup_mount")) {
                         $this->pushLog("Убираю монтирование бекапа в backup_mount.");
