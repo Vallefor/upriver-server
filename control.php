@@ -833,7 +833,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
         $this->pushLog("Пробую запустить контейнер {$code}");
         $ret=$this->shellExec("docker compose up -d {$code}", false);
         if($ret->isOk()) {
-            sleep(3);
+            sleep(10);
             $ret=$this->shellExec("docker compose ps --format json", false);
             $arr=$ret->getArrRet();
             foreach ($arr as $json) {
