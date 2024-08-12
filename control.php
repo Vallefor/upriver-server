@@ -835,6 +835,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
         if($ret->isOk()) {
             $wait=120;
             while($wait>0) {
+                $this->pushLog("Жду {$wait}");
                 $wait--;
                 sleep(1);
                 $ret = $this->shellExec("docker compose ps --format json", false);
