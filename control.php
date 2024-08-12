@@ -838,14 +838,14 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 $this->pushLog("Жду {$wait}");
                 $wait--;
                 sleep(1);
-                $ret = $this->shellExec("docker compose ps --format json");
+                $ret = $this->shellExec("docker compose ps --format json", false, true);
                 $arr = $ret->getArrRet();
                 foreach ($arr as $json) {
                     $decoded = json_decode($json, true);
                     if (!empty($decoded) && $decoded["Service"] === $code) {
                         if ($decoded["State"] === "running") {
                             $this->pushLog("С контейнером [{$code}] все в порядке", "green");
-                            $this->shellExec("docker compose down");
+                            $this->shellExec("docker compose --profile main down");
                             return true;
                         }
                     } else {
@@ -853,14 +853,14 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                             $this->pushLog("Не могу декодировать JSON: {$json}");
                         } else {
                             if($decoded["Service"] === $code) {
-                                $this->pushLog("Получен State {$json["State"]}");
-                            }
+                            $this->pushLog("Получен State {$json["State"]}");
+
                         }
                     }
                 }
             }
         }
-        $this->shellExec("docker compose down");
+        $this->shellExec("docker compose --profile main down");
 //        $this->shellExec("docker compose stop {$code}", false);
         return false;
     }
