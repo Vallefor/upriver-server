@@ -225,3 +225,12 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:9200:9200"
+
+
+#  php8_swoole_host1:
+#    extends:
+#      service: php8
+#      file: docker-compose.templates.yaml
+#    profiles:
+#      - main
+#    entrypoint: php /vhosts/host1.experiments.shelf.moe/swoole.php

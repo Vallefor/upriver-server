@@ -442,7 +442,7 @@ class DockerUpriverServerBase
         $descriptorspec = array(
             0 => array("pipe", "r"),  // stdin - канал, из которого дочерний процесс будет читать
             1 => array("pipe", "w"),  // stdout - канал, в который дочерний процесс будет записывать
-            2 => array("pipe", "w", "a") // stderr - файл для записи
+            2 => array("pipe", "w"),  // stderr - файл для записи
         );
         $cwd = pathinfo(__FILE__, PATHINFO_DIRNAME);
         $env = [
@@ -452,35 +452,51 @@ class DockerUpriverServerBase
         $tmpLog=uniqid("tmp").".log";
         if($printToTempFile) {
             $cmd="{$cmd} 1> {$tmpLog} 2> {$tmpLog}";
+        } else {
+
         }
-//        $this->pushLog("CMD_DEBUG: {$cmd}");
-        $process = proc_open($cmd, $descriptorspec, $pipes, $cwd, $env);
+
+        $process = proc_open($cmd, $descriptorspec, $pipes, $cwd, null);
+        stream_set_blocking($pipes[1], 0);
+        stream_set_blocking($pipes[2], 0);
 
         $returnArr=[];
-        $exitCode=null;
         $execResult=DockerUpriverServerShellResult::create($cmd);
-//        if($printToTempFile) {
-//            $tmpLog = fopen($tmpLog, "r");
-//        }
         $exitCode=0;
+
+        $tmpLogH=null;
         while (true) {
-            $state=proc_get_status($process);
-            if(!$state["running"]) {
-                $exitCode=$state["exitcode"];
+
+//            $this->pushLog("cicle 2!");
+
+            if ($tmpLogH) {
+                while ($stdout = fgets($tmpLogH, 20 * 1024)) {
+                    if ($printProcess) {
+                        $this->pushLog($stdout);
+                    }
+                    $execResult->pushArrRet($stdout);
+                }
+            }
+            while ($stdout = fgets($pipes[2], 20 * 1024)) {
+//                $this->pushLog("fread 2!");
+                if ($printProcess) {
+                    $this->pushLog($stdout);
+                }
+                $execResult->pushArrRet($stdout);
+            }
+            while ($stdout = fgets($pipes[1], 20 * 1024)) {
+//                $this->pushLog("fread 1!");
+                if ($printProcess) {
+                    $this->pushLog($stdout);
+                }
+                $execResult->pushArrRet($stdout);
+            }
+            $state = proc_get_status($process);
+            if (!$state["running"]) {
+                $exitCode = $state["exitcode"];
                 break;
             }
-            while($stdout = fread($pipes[2], 20*1024)) {
-                if ($printProcess) {
-                    $this->pushLog($stdout);
-                }
-                $execResult->pushArrRet($stdout);
-            }
-            while($stdout = fread($pipes[1], 20*1024)) {
-                if ($printProcess) {
-                    $this->pushLog($stdout);
-                }
-                $execResult->pushArrRet($stdout);
-            }
+            usleep(30000);
         }
 
         $execResult->setExitCode($exitCode);
@@ -682,6 +698,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                     $env=$this->getEnvData();
                     touch("data/php/php8/crontabs/phpuser");
                     $this->shellExec("chown {$env["PHP_USER"]}:systemd-timesync data/php/php8/crontabs/phpuser");
+                    $this->shellExec("chmod 0600 data/php/php8/crontabs/phpuser");
                 }
                 break;
             case "db":
@@ -710,9 +727,10 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
 
         $list=[
             "elastic"=>[
-                "chown"=>"{$env["PHP_USER"]}:root",
+                "chown"=>"1000:root",
                 "dirs"=>[
                     "data/elasticsearch",
+                    "data/elasticsearch/nodes",
                 ]
             ],
             "mongo"=>[
@@ -1078,13 +1096,25 @@ class DockerUpriverServer extends DockerUpriverServerBase
             $checkArg = "php";
         }
         switch ($checkArg) {
-            case "service":
-                if($this->args[1]??"" === "restart") {
-                    if(!empty($this->args[2])) {
-                        $this->shellExec("docker compose up -d --no-deps --force-recreate {$this->args[2]}");
-                    }
+            case "vhosts":
+                break;
+            case "logs":
+                $services = array_slice($this->args, 1, count($this->args)-1);
+                $this->shellExec("docker compose logs --follow  --tail 100 ".(implode(" ", $services)));
+                return;
+                break;
+            case "build":
+                $services = array_slice($this->args, 1, count($this->args)-1);
+                if(!empty($services)) {
+                    $this->shellExec("docker compose build ".implode(" ", $services));
                 }
-
+                return;
+                break;
+            case "restart":
+                $services = array_slice($this->args, 1, count($this->args)-1);
+                if(!empty($services)) {
+                    $this->shellExec("docker compose up -d --no-deps --force-recreate ".implode(" ", $services));
+                }
                 return;
                 break;
             case "ps":
@@ -1346,7 +1376,8 @@ class DockerUpriverServerMysql extends DockerUpriverServerBase
                     }
                 break;
                 case "console":
-                    $this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -pc5NgQgIbiGvMEVN2SjhxDzYOM7pS5u51");
+                    $env=$this->getEnvData();
+                    $this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]}");
                     break;
                 case "query":
                     $query = str_replace( '"','\\"', $this->args[2]);
@@ -1885,6 +1916,8 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             switch ($this->args[1]) {
                 case "systemd":
                     if($this->args[2] === "install") {
+                        $env = $this->getEnvData();
+
                         $timer=[
                             "[Unit]",
                             "Description=Upriver Server backup each 1 hour",
@@ -1904,7 +1937,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                             "Description=Upriver Server backup",
                             "[Service]",
                             "WorkingDirectory={$dir}",
-                            "ExecStart={$dir}/controll.php backup backup",
+                            "ExecStart={$dir}/control.php {$env["PHP_USER"]} backup backup",
                             "Type=oneshot",
                         ];
                         $this->pushLog("Создаю файлы upriver-server-backup.timer и upriver-server-backup.service");

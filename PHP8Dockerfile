@@ -1,4 +1,4 @@
-FROM php:8.2-fpm-bookworm
+FROM php:8.3-fpm-bookworm
 RUN apt-get update && apt-get install -y \
         libfreetype6-dev \
         libjpeg62-turbo-dev \
@@ -32,14 +32,20 @@ RUN pecl install igbinary && docker-php-ext-enable igbinary
 RUN pecl channel-update pecl.php.net
 RUN pecl bundle redis && cd /var/www/html/redis && phpize && ./configure --enable-redis-igbinary && make && make install && docker-php-ext-enable redis
 RUN apt-get install -y libssl-dev
-RUN pecl bundle swoole && cd /var/www/html/swoole && phpize && ./configure --enable-openssl && make && make install && docker-php-ext-enable swoole
+#RUN pecl bundle swoole && cd /var/www/html/swoole && phpize && ./configure --enable-openssl && make && make install && docker-php-ext-enable swoole
 RUN docker-php-ext-install sockets
 #RUN pecl install rdkafka && docker-php-ext-enable rdkafka
 
 
 
 #jpeg recompress
-RUN apt-get update && apt-get install -y git
+RUN apt-get update && apt-get install -y git libcurl4-openssl-dev liburing-dev
+RUN git clone https://github.com/swoole/swoole-src.git && \
+    cd swoole-src && \
+    phpize && \
+    ./configure --enable-openssl --enable-sockets --enable-swoole-curl --enable-iouring && \
+    make && make install
+
 RUN apt-get install -y build-essential autoconf pkg-config nasm libtool
 RUN git clone https://github.com/mozilla/mozjpeg.git \
     && cd mozjpeg \
@@ -56,9 +62,14 @@ RUN git clone https://github.com/sourcejedi/jpeg-archive.git \
     && rm -rf mozjpeg \
     && rm -rf jpeg-archive
 
+ARG PHP_GROUP
+ENV PHP_GROUP $PHP_GROUP
+ARG PHP_USER
+ENV PHP_USER $PHP_USER
 
 #crontab
-RUN useradd -ms /bin/bash ${PHP_USER} phpuser
+RUN groupadd -g ${PHP_GROUP} phpuser
+RUN useradd -g ${PHP_GROUP} -ms /bin/bash -u ${PHP_USER} phpuser
 RUN usermod -a -G crontab phpuser
 
 RUN touch /var/run/crond.pid
