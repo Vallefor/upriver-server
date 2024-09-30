@@ -13,6 +13,9 @@ services:
     build:
       context: ./
       dockerfile: ./PHP8Dockerfile
+      args:
+        PHP_USER: ${PHP_USER}
+        PHP_GROUP: ${PHP_GROUP}
     environment:
       PHP_USER: ${PHP_USER}
     logging: *default-logging

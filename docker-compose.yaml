@@ -233,4 +233,6 @@ services:
 #      file: docker-compose.templates.yaml
 #    profiles:
 #      - main
+#    ports:
+#      - "127.0.0.1:9501:9501"
 #    entrypoint: php /vhosts/host1.experiments.shelf.moe/swoole.php
