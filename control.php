@@ -1343,7 +1343,12 @@ class DockerUpriverServerMysql extends DockerUpriverServerBase
                                 if($res->isOk()) {
                                     $res = $this->mysqlQuery("GRANT SELECT, INSERT, UPDATE, REFERENCES, DELETE, CREATE, DROP, ALTER, INDEX, TRIGGER, CREATE VIEW, SHOW VIEW, EXECUTE, ALTER ROUTINE, CREATE ROUTINE, LOCK TABLES ON \`{$dataBase}\`.* TO '{$userName}'@'%'");
                                     if($res->isOk()) {
-                                        $this->pushLog("Пользовател [{$userName}] создан с паролем: {$password}","green");
+                                        $res = $this->mysqlQuery("FLUSH PRIVILEGES");
+                                        if($res->isOk()) {
+                                            $this->pushLog("Пользователь [{$userName}] создан с паролем: {$password}", "green");
+                                        } else {
+                                            $this->pushLog("Не получилось выполнить FLUSH PRIVILEGES.","red");
+                                        }
                                     } else {
                                         $this->pushLog("Не получилось выдать пользователю [{$userName}] права на базу [{$dataBase}].","red");
                                     }
