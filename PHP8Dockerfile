@@ -104,6 +104,10 @@ RUN docker-php-ext-enable mongodb
 RUN apt-get update && apt-get install -y ffmpeg
 RUN apt-get install -y libpng-dev
 
+### Your custom params
+
+### /Your custom params
+
 RUN apt-get clean
 
 USER ${PHP_USER}
