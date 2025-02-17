@@ -567,6 +567,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
             $ret=$this->shellExec("curl -sSL https://get.docker.com/ | sh", false);
             if(!$ret->isOk()) {
                 $this->pushLog("Ошибка установки docker","red");
+                $this->pushLog($ret->getArrRetAsString());
                 $success=false;
             } else {
                 $success=true;
