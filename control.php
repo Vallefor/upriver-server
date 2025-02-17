@@ -581,6 +581,7 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
                 $this->shellExec("chmod +x /usr/local/lib/docker/cli-plugins/docker-compose");
             }
         } else {
+            $success=true;
             $this->pushLog("docker compose plugin уже установлен", "green");
         }
 
