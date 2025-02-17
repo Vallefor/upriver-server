@@ -566,23 +566,27 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
             $this->pushLog("Устанавливаю docker","green");
             $ret=$this->shellExec("curl -sSL https://get.docker.com/ | sh", false);
             if(!$ret->isOk()) {
+                $this->pushLog("Ошибка установки docker","red");
                 $success=false;
             } else {
                 $success=true;
             }
         }
-        if(!$this->isFile("/usr/local/lib/docker/cli-plugins/docker-compose")) {
-            $this->pushLog("Устанавливаю docker compose plugin", "green");
-            $this->mkdir("/usr/local/lib/docker/cli-plugins");
-            $res = $this->shellExec("curl -SL https://github.com/docker/compose/releases/download/v2.29.1/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose");
-            if (!$res->isOk()) {
-                $success = false;
+        if($success) {
+            if (!$this->isFile("/usr/local/lib/docker/cli-plugins/docker-compose")) {
+                $this->pushLog("Устанавливаю docker compose plugin", "green");
+                $this->mkdir("/usr/local/lib/docker/cli-plugins");
+                $res = $this->shellExec("curl -SL https://github.com/docker/compose/releases/download/v2.29.1/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose");
+                if (!$res->isOk()) {
+                    $success = false;
+                } else {
+                    $success = true;
+                    $this->shellExec("chmod +x /usr/local/lib/docker/cli-plugins/docker-compose");
+                }
             } else {
-                $this->shellExec("chmod +x /usr/local/lib/docker/cli-plugins/docker-compose");
+                $success = true;
+                $this->pushLog("docker compose plugin уже установлен", "green");
             }
-        } else {
-            $success=true;
-            $this->pushLog("docker compose plugin уже установлен", "green");
         }
 
 
