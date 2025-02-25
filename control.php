@@ -1521,7 +1521,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             $env=$this->getEnvData();
             $this->shellExec("./hb init -c {$this->hbDir} -k {$env["BACKUP_KEY"]}");
             $this->shellExec("./hb config -c {$this->hbDir} pack-remote-archives True");
-            $this->shellExec("./hb config -c {$this->hbDir} pack-percent-free cache-size-limit 0");
+            $this->shellExec("./hb config -c {$this->hbDir} cache-size-limit 0");
         }
     }
     public function downloadHBIfNotExists()
