@@ -1617,12 +1617,14 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     }
     public function mysqlCopyBack($preview=false): bool
     {
-        if(!$this->isEmptyDir("data/mysql/data")) {
-            $this->pushLog("Директория mysql базы не пустая. Удалить все внутри? Операция необратима [y/n]","red");
-            $isErase = readline("Удалить?");
-            if($isErase === "n") {
-                $this->pushLog("Операция восстановления прервана");
-                return false;
+        if(!$preview) {
+            if (!$this->isEmptyDir("data/mysql/data")) {
+                $this->pushLog("Директория mysql базы не пустая. Удалить все внутри? Операция необратима [y/n]", "red");
+                $isErase = readline("Удалить?");
+                if ($isErase === "n") {
+                    $this->pushLog("Операция восстановления прервана");
+                    return false;
+                }
             }
         }
         if(!$preview) {
