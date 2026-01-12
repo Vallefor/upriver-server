@@ -102,7 +102,7 @@ RUN apt-get install -y libicu-dev && docker-php-ext-install intl
 RUN pecl install mongodb
 RUN docker-php-ext-enable mongodb
 RUN apt-get update && apt-get install -y ffmpeg
-RUN apt-get install -y libpng-dev
+RUN apt-get install -y libpng-dev imagemagick
 
 ### Your custom params
 
