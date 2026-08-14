@@ -1849,7 +1849,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         }
         $this->shellExec("rm -rf {$targetDir}/*", false);
 
-        $res=$this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} -N -e \"SHOW DATABASES;\"", false, true);
+        $res=$this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} -N -e \"SHOW DATABASES;\" 2> {$logFile}", false);
         if(!$res->isOk()) {
             $this->pushLog("Не удалось получить список баз данных","red");
             return false;
@@ -1858,7 +1858,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         $dbs=[];
         foreach($res->getArrRet() as $dbName) {
             $dbName=trim($dbName);
-            if($dbName!=="" && !in_array($dbName, $skip)) {
+            if($dbName!=="" && !in_array($dbName, $skip) && preg_match('/^[A-Za-z0-9_$]+$/', $dbName)) {
                 $dbs[]=escapeshellarg($dbName);
             }
         }
