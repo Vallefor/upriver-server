@@ -88,6 +88,8 @@
 ./control.php certbot add_cloudflare <domain...>
 ./control.php backup backup                     # полный цикл бекапа (mysql+mongo+файлы)
 ./control.php backup mysql_as_query            # бекап mysql через mysqldump в data/backup/db/mysql_as_query
+./control.php backup restore_mysql_table <db> <table> [ver]   # восстановить таблицу из mysqldump-бекапа
+./control.php backup restore_mysql_database <db> [ver]        # восстановить базу со всеми таблицами
 ./control.php backup versions|mount|unmount
 ./control.php backup restore db [version]       # восстановить MySQL
 ./control.php backup restore data[:/путь] [ver] # восстановить файлы (по умолчанию vhosts)

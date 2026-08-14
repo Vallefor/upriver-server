@@ -1210,6 +1210,8 @@ class DockerUpriverServerHelp extends DockerUpriverServerBase {
         $this->pushLog($this->addDelimiter("backup systemd install",  "добавить systemd сервис и таймер, для автоматического бекапа"));
         $this->pushLog($this->addDelimiter("backup backup",  "сделать бекап"));
         $this->pushLog($this->addDelimiter("backup mysql_as_query",  "бекап mysql через mysqldump с разбиением на файлы (data/backup/db/mysql_as_query)"));
+        $this->pushLog($this->addDelimiter("backup restore_mysql_table [db] [table] [ver?]",  "восстановить таблицу из mysqldump-бекапа"));
+        $this->pushLog($this->addDelimiter("backup restore_mysql_database [db] [ver?]",  "восстановить базу со всеми таблицами из mysqldump-бекапа"));
         $this->pushLog($this->addDelimiter("backup restore db [version?]",  "восстановить базы данных mysql из бекапа"));
         $this->pushLog($this->addDelimiter("backup restore data[:/path/in/data/dir?] [version?]",  "восстановить файлы, без указания пути восстанавливает vhosts"));
         $this->pushLog($this->addDelimiter("backup mount",  "Смонтировать бекап в backup_mount"));
@@ -2494,6 +2496,29 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                     $ret=$this->mysqlBackupAsQuery();
                     if(!$ret) {
                         $this->sendNotification("Резервное копирование mysql (mysqldump) завершилось с ошибкой");
+                    }
+                    break;
+                case "restore_mysql_table":
+                    $db=$this->args[2] ?? "";
+                    $table=$this->args[3] ?? "";
+                    $version=$this->args[4] ?? "";
+                    if($db==="" || $table==="") {
+                        $this->pushLog("Использование: backup restore_mysql_table {db_name} {table_name} [backup_version]","red");
+                        break;
+                    }
+                    if(!$this->restoreMysqlTable($db, $table, $version)) {
+                        $this->sendNotification("Восстановление таблицы {$db}.{$table} из бекапа завершилось с ошибкой");
+                    }
+                    break;
+                case "restore_mysql_database":
+                    $db=$this->args[2] ?? "";
+                    $version=$this->args[3] ?? "";
+                    if($db==="") {
+                        $this->pushLog("Использование: backup restore_mysql_database {db_name} [backup_version]","red");
+                        break;
+                    }
+                    if(!$this->restoreMysqlDatabase($db, $version)) {
+                        $this->sendNotification("Восстановление базы {$db} из бекапа завершилось с ошибкой");
                     }
                     break;
                 case "add_destination":
