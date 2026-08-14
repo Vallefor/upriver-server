@@ -2353,7 +2353,9 @@ class DockerUpriverServerCertbot extends DockerUpriverServerBase {
     }
 }
 
-array_shift($argv);
-DockerUpriverServer::create()
-    ->setArgs($argv)
-    ->run();
+if(realpath($_SERVER["argv"][0] ?? "") === __FILE__) {
+    array_shift($argv);
+    DockerUpriverServer::create()
+        ->setArgs($argv)
+        ->run();
+}
