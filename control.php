@@ -1425,6 +1425,7 @@ class DockerUpriverServerMysql extends DockerUpriverServerBase
 class DockerUpriverServerBackup extends DockerUpriverServerBase {
 
     private $maxIncrBackups=3;
+    private bool $lastMysqlBackupWasFull=false;
     private string $hbDir="data/hb_cache";
     private DockerUpriverServerNotify $notifier;
     public function __construct()
@@ -1709,6 +1710,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                 $this->shellExec("chown 1001:1001 {$nextBackupDir}");
             }
             $this->pushLog("Запускаю инкрементальное резервное копирование при помощи xtrabackup. Лог тут: {$xtraBackupLog}");
+            $this->lastMysqlBackupWasFull=false;
 
             $res = $this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir={$nextBackupDirContainer} --incremental-basedir={$lastBackupContainer} {$toLog}", true);
             if($res->isOk()) {
@@ -1731,6 +1733,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         } else {
 //            $this->shellExec("rm -rf data/backup/db/mysql/full/*");
             $this->pushLog("Запускаю резервное копирование при помощи xtrabackup. Лог тут: {$xtraBackupLog}");
+            $this->lastMysqlBackupWasFull=true;
             $res = $this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir=/backup/full 1> {$xtraBackupLog} 2> {$xtraBackupLog}", false);
             if (!$res->isOk()) {
                 $backupLog = file_get_contents($xtraBackupLog);
@@ -1888,7 +1891,26 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             return false;
         }
         unlink($dumpFile);
-        $this->pushLog("Резервное копирование mysql (mysqldump) успешно завершено. Файлы в {$targetDir}","green");
+        if(!$this->archiveMysqlAsQuery($targetDir)) {
+            return false;
+        }
+        $this->pushLog("Резервное копирование mysql (mysqldump) успешно завершено. Архив {$targetDir}/backup.tar.gz","green");
+        return true;
+    }
+    public function archiveMysqlAsQuery(string $targetDir): bool
+    {
+        if(!$this->isDir($targetDir)) {
+            $this->pushLog("Директория {$targetDir} не найдена, архивировать нечего","red");
+            return false;
+        }
+        $this->pushLog("Архивирую {$targetDir} в backup.tar.gz");
+        // Архив сначала создаём рядом с директорией, иначе tar падает с "файл изменился во время чтения" (архив пишется в архивируемую директорию)
+        $res=$this->shellExec("tar czf {$targetDir}.tar.gz.tmp -C {$targetDir} . && mv {$targetDir}.tar.gz.tmp {$targetDir}/backup.tar.gz", false);
+        if(!$res->isOk() || !$this->isFile("{$targetDir}/backup.tar.gz")) {
+            $this->pushLog("Архивация mysql_as_query завершилась с ошибкой","red");
+            return false;
+        }
+        $this->shellExec("find {$targetDir} -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +", false);
         return true;
     }
     public function mongoDbBackup(): bool
@@ -2296,6 +2318,14 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                         $this->sendNotification("Резервное копирование mysql завершилось с ошибкой");
                         $this->pushLog("Резервное копирование mysql завершилось с ошибкой","red");
                         return;
+                    }
+                    if($this->lastMysqlBackupWasFull) {
+                        $this->pushLog("xtrabackup был полным — запускаю бекап mysql через mysqldump (mysql_as_query)");
+                        $ret=$this->mysqlBackupAsQuery();
+                        if(!$ret) {
+                            $this->sendNotification("Резервное копирование mysql (mysqldump) завершилось с ошибкой");
+                            $this->pushLog("Резервное копирование mysql (mysqldump) завершилось с ошибкой","red");
+                        }
                     }
 
                     $ret=$this->mongoDbBackup();
