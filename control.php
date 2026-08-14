@@ -1952,6 +1952,102 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         }
         return true;
     }
+    private function playMysqlFile(string $file, string $db=""): bool
+    {
+        $env=$this->getEnvData();
+        $res=$this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} --init-command=\"SET FOREIGN_KEY_CHECKS=0\"".($db!==""?" {$db}":"")." < {$file}", false);
+        return $res->isOk();
+    }
+    public function restoreMysqlTable(string $db, string $table, string $version): bool
+    {
+        if(!preg_match('/^[A-Za-z0-9_$]+$/', $db) || !preg_match('/^[A-Za-z0-9_$]+$/', $table)) {
+            $this->pushLog("Некорректное имя базы или таблицы","red");
+            return false;
+        }
+        $targetDir="data/backup/db/mysql_as_query";
+        if(!$this->isContainerRunning("db")) {
+            $this->pushLog("Контейнер db не запущен","red");
+            return false;
+        }
+        if(!$this->fetchMysqlAsQueryBackup($version)) {
+            return false;
+        }
+        $structFile="{$targetDir}/{$db}/{$table}.struct.sql";
+        $dataFile="{$targetDir}/{$db}/{$table}.data.sql";
+        if(!$this->isFile($structFile) || !$this->isFile($dataFile)) {
+            $this->pushLog("В бекапе не найдена таблица {$table} базы {$db}","red");
+            $dbDir="{$targetDir}/{$db}";
+            if($this->isDir($dbDir)) {
+                $this->pushLog("Доступные таблицы базы {$db} в бекапе:");
+                foreach (glob("{$dbDir}/*.struct.sql") as $f) {
+                    $this->pushLog(basename($f, ".struct.sql"));
+                }
+            } else {
+                $this->pushLog("В бекапе нет базы {$db}");
+            }
+            return false;
+        }
+        $this->pushLog("Восстанавливаю структуру таблицы {$table} в базе {$db}");
+        if(!$this->playMysqlFile($structFile, $db)) {
+            $this->pushLog("Ошибка восстановления структуры таблицы {$table}","red");
+            return false;
+        }
+        $this->pushLog("Восстанавливаю данные таблицы {$table}");
+        if(!$this->playMysqlFile($dataFile, $db)) {
+            $this->pushLog("Ошибка восстановления данных таблицы {$table}","red");
+            return false;
+        }
+        $this->pushLog("Таблица {$db}.{$table} успешно восстановлена из бекапа".($version!==""?" версии {$version}":""),"green");
+        return true;
+    }
+    public function restoreMysqlDatabase(string $db, string $version): bool
+    {
+        if(!preg_match('/^[A-Za-z0-9_$]+$/', $db)) {
+            $this->pushLog("Некорректное имя базы","red");
+            return false;
+        }
+        $targetDir="data/backup/db/mysql_as_query";
+        if(!$this->isContainerRunning("db")) {
+            $this->pushLog("Контейнер db не запущен","red");
+            return false;
+        }
+        if(!$this->fetchMysqlAsQueryBackup($version)) {
+            return false;
+        }
+        $dbDir="{$targetDir}/{$db}";
+        $dbFile="{$dbDir}/{$db}.sql";
+        if(!$this->isFile($dbFile)) {
+            $this->pushLog("В бекапе не найдена база {$db}","red");
+            return false;
+        }
+        $this->pushLog("Создаю базу {$db} (если её нет)");
+        if(!$this->playMysqlFile($dbFile)) {
+            $this->pushLog("Ошибка проигрывания {$db}.sql","red");
+            return false;
+        }
+        $structs=glob("{$dbDir}/*.struct.sql")?:[];
+        sort($structs);
+        foreach ($structs as $f) {
+            $table=basename($f, ".struct.sql");
+            $this->pushLog("Восстанавливаю структуру таблицы {$table}");
+            if(!$this->playMysqlFile($f, $db)) {
+                $this->pushLog("Ошибка восстановления структуры таблицы {$table}","red");
+                return false;
+            }
+        }
+        $datas=glob("{$dbDir}/*.data.sql")?:[];
+        sort($datas);
+        foreach ($datas as $f) {
+            $table=basename($f, ".data.sql");
+            $this->pushLog("Восстанавливаю данные таблицы {$table}");
+            if(!$this->playMysqlFile($f, $db)) {
+                $this->pushLog("Ошибка восстановления данных таблицы {$table}","red");
+                return false;
+            }
+        }
+        $this->pushLog("База {$db} успешно восстановлена из бекапа".($version!==""?" версии {$version}":""),"green");
+        return true;
+    }
     public function mongoDbBackup(): bool
     {
         $mongoLog="last_mongo_backup.log";
