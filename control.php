@@ -1913,6 +1913,45 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         $this->shellExec("find {$targetDir} -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +", false);
         return true;
     }
+    public function fetchMysqlAsQueryBackup(string $version): bool
+    {
+        $targetDir="data/backup/db/mysql_as_query";
+        if($version!=="" && !preg_match('/^\d+$/', $version)) {
+            $this->pushLog("Некорректная версия бекапа: {$version}","red");
+            return false;
+        }
+        $marker="{$targetDir}/{$version}.backup";
+        if($version!=="" && $this->isFile($marker)) {
+            $this->pushLog("Файлы бекапа версии {$version} уже скачаны, использую их");
+            return true;
+        }
+        if(!$this->isDir($targetDir)) {
+            $this->mkdir([$targetDir]);
+        }
+        $this->pushLog("Удаляю старые файлы mysql_as_query (если были)");
+        $this->shellExec("rm -rf {$targetDir}/*", false);
+
+        $addVer=$version!==""?" -r {$version}":"";
+        $this->pushLog("Скачиваю backup.tar.gz из бекапа".($version!==""?" версии {$version}":" (последняя версия)"));
+        $res=$this->shellExec("./hb get -c {$this->hbDir}{$addVer} --orig ".__DIR__."/{$targetDir}", false, true);
+        if(!$res->isOk() || !$this->isFile("{$targetDir}/backup.tar.gz")) {
+            $this->pushLog($res->getArrRetAsString());
+            $this->pushLog("Не удалось скачать backup.tar.gz из бекапа","red");
+            return false;
+        }
+        $this->pushLog("Распаковываю backup.tar.gz");
+        $res=$this->shellExec("tar xzf {$targetDir}/backup.tar.gz -C {$targetDir}", false);
+        if(!$res->isOk()) {
+            $this->pushLog("Не удалось распаковать backup.tar.gz","red");
+            return false;
+        }
+        unlink("{$targetDir}/backup.tar.gz");
+        if($version!=="") {
+            touch($marker);
+            $this->pushLog("Создан маркер версии {$marker}");
+        }
+        return true;
+    }
     public function mongoDbBackup(): bool
     {
         $mongoLog="last_mongo_backup.log";
