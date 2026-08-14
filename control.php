@@ -1795,7 +1795,8 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                     fclose($curFile);
                 }
                 $curFile=fopen("{$targetDir}/{$curDb}/{$m[1]}.struct.sql", "w");
-                fwrite($curFile, "--\n{$line}--\n\n");
+                // заголовок дампа (SET NAMES и пр.) нужен в каждом файле: файлы проигрываются в отдельных сессиях
+                fwrite($curFile, $header."--\n{$line}--\n\n");
                 $mode="table";
                 continue;
             }
@@ -1804,7 +1805,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                     fclose($curFile);
                 }
                 $curFile=fopen("{$targetDir}/{$curDb}/{$m[1]}.data.sql", "w");
-                fwrite($curFile, "--\n{$line}--\n\n");
+                fwrite($curFile, $header."--\n{$line}--\n\n");
                 $mode="table";
                 continue;
             }
@@ -1821,6 +1822,11 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                 continue;
             }
             if($mode==="skip") {
+                continue;
+            }
+            // хвост дампа (восстановление сессионных переменных): в отдельной сессии эти строки падают
+            // (например SET TIME_ZONE=@OLD_TIME_ZONE -> NULL), а пользы не несут — пропускаем
+            if(preg_match('/^\/\*!\d+ SET [A-Z_]+\s*=\s*@OLD_/', $line)) {
                 continue;
             }
             if($curFile) {
