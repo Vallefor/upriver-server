@@ -1746,6 +1746,91 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         }
         return false;
     }
+    public function splitMysqlDumpToFiles(string $dumpFile, string $targetDir): bool
+    {
+        $handle=fopen($dumpFile, "r");
+        if(!$handle) {
+            $this->pushLog("Не удалось открыть файл дампа {$dumpFile}","red");
+            return false;
+        }
+        $header="";
+        $dbBuffer="";
+        $curDb="";
+        $curFile=null;
+        $mode="header"; // header|db_head|table|skip
+        $writtenDbs=0;
+        while(($line=fgets($handle))!==false) {
+            if(preg_match('/^-- Current Database: `(.+)`/', $line, $m)) {
+                if($curFile) {
+                    fclose($curFile);
+                    $curFile=null;
+                }
+                $curDb=$m[1];
+                $dbBuffer=$line;
+                $mode="db_head";
+                continue;
+            }
+            if($mode==="db_head") {
+                $dbBuffer.=$line;
+                if(preg_match('/^USE `(.+)`;/', $line)) {
+                    $dbDir="{$targetDir}/{$curDb}";
+                    if(!$this->isDir($dbDir)) {
+                        mkdir($dbDir, 0777, true); // создаём и сам targetDir, если его ещё нет
+                    }
+                    $curFile=fopen("{$dbDir}/{$curDb}.sql", "w");
+                    fwrite($curFile, $header.$dbBuffer);
+                    $writtenDbs++;
+                    $mode="table";
+                }
+                continue;
+            }
+            if(preg_match('/^-- (?:Table structure|Final view structure) for (?:table|view) `(.+)`/', $line, $m)) {
+                if($curFile) {
+                    fclose($curFile);
+                }
+                $curFile=fopen("{$targetDir}/{$curDb}/{$m[1]}.struct.sql", "w");
+                fwrite($curFile, "--\n{$line}--\n\n");
+                $mode="table";
+                continue;
+            }
+            if(preg_match('/^-- Dumping data for table `(.+)`/', $line, $m)) {
+                if($curFile) {
+                    fclose($curFile);
+                }
+                $curFile=fopen("{$targetDir}/{$curDb}/{$m[1]}.data.sql", "w");
+                fwrite($curFile, "--\n{$line}--\n\n");
+                $mode="table";
+                continue;
+            }
+            if(preg_match('/^-- Temporary table structure for view /', $line)) {
+                if($curFile) {
+                    fclose($curFile);
+                    $curFile=null;
+                }
+                $mode="skip";
+                continue;
+            }
+            if($mode==="header") {
+                $header.=$line;
+                continue;
+            }
+            if($mode==="skip") {
+                continue;
+            }
+            if($curFile) {
+                fwrite($curFile, $line);
+            }
+        }
+        if($curFile) {
+            fclose($curFile);
+        }
+        fclose($handle);
+        if(!$writtenDbs) {
+            $this->pushLog("В файле дампа не найдено ни одной базы данных","red");
+            return false;
+        }
+        return true;
+    }
     public function mongoDbBackup(): bool
     {
         $mongoLog="last_mongo_backup.log";
