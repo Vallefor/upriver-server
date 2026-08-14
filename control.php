@@ -1831,6 +1831,65 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         }
         return true;
     }
+    public function mysqlBackupAsQuery(): bool
+    {
+        $targetDir="data/backup/db/mysql_as_query";
+        $dumpFile="{$targetDir}/_dump.sql";
+        $logFile="last_mysql_as_query_backup.log";
+        $env=$this->getEnvData();
+
+        if(!$this->isContainerRunning("db")) {
+            $this->pushLog("Контейнер db не запущен","red");
+            return false;
+        }
+
+        if(!$this->isDir($targetDir)) {
+            $this->mkdir([$targetDir]);
+            $this->shellExec("chown 1001:1001 {$targetDir}", false);
+        }
+        $this->shellExec("rm -rf {$targetDir}/*", false);
+
+        $res=$this->shellExec("docker compose exec -T db mysql --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} -N -e \"SHOW DATABASES;\"", false, true);
+        if(!$res->isOk()) {
+            $this->pushLog("Не удалось получить список баз данных","red");
+            return false;
+        }
+        $skip=["information_schema","performance_schema","mysql","sys"];
+        $dbs=[];
+        foreach($res->getArrRet() as $dbName) {
+            $dbName=trim($dbName);
+            if($dbName!=="" && !in_array($dbName, $skip)) {
+                $dbs[]=escapeshellarg($dbName);
+            }
+        }
+        if(empty($dbs)) {
+            $this->pushLog("Не найдено баз данных для резервного копирования","red");
+            return false;
+        }
+        $dbList=implode(" ", $dbs);
+
+        $this->pushLog("Запускаю резервное копирование mysql через mysqldump. Лог тут: {$logFile}");
+        $res=$this->shellExec("docker compose exec -T db mysqldump --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} --single-transaction --databases {$dbList} 1> {$dumpFile} 2> {$logFile}", false);
+        if(!$res->isOk() || !$this->isFile($dumpFile) || !filesize($dumpFile)) {
+            if($this->isFile($logFile)) {
+                $this->pushLog(file_get_contents($logFile));
+            }
+            $this->pushLog("Резервное копирование mysql (mysqldump) завершилось с ошибкой","red");
+            $this->shellExec("rm -rf {$targetDir}/*", false);
+            return false;
+        }
+
+        $this->pushLog("Разбиваю дамп на файлы структуры и данных");
+        $ret=$this->splitMysqlDumpToFiles($dumpFile, $targetDir);
+        if(!$ret) {
+            $this->pushLog("Разбор дампа завершился с ошибкой","red");
+            $this->shellExec("rm -rf {$targetDir}/*", false);
+            return false;
+        }
+        unlink($dumpFile);
+        $this->pushLog("Резервное копирование mysql (mysqldump) успешно завершено. Файлы в {$targetDir}","green");
+        return true;
+    }
     public function mongoDbBackup(): bool
     {
         $mongoLog="last_mongo_backup.log";
