@@ -1209,6 +1209,7 @@ class DockerUpriverServerHelp extends DockerUpriverServerBase {
         $this->pushLog($this->addDelimiter("backup versions",  "посмотреть версии бекапа"));
         $this->pushLog($this->addDelimiter("backup systemd install",  "добавить systemd сервис и таймер, для автоматического бекапа"));
         $this->pushLog($this->addDelimiter("backup backup",  "сделать бекап"));
+        $this->pushLog($this->addDelimiter("backup mysql_as_query",  "бекап mysql через mysqldump с разбиением на файлы (data/backup/db/mysql_as_query)"));
         $this->pushLog($this->addDelimiter("backup restore db [version?]",  "восстановить базы данных mysql из бекапа"));
         $this->pushLog($this->addDelimiter("backup restore data[:/path/in/data/dir?] [version?]",  "восстановить файлы, без указания пути восстанавливает vhosts"));
         $this->pushLog($this->addDelimiter("backup mount",  "Смонтировать бекап в backup_mount"));
@@ -2323,6 +2324,12 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                         $this->pushLog("Еще не время обновлять Hashbackup");
                     }
 
+                    break;
+                case "mysql_as_query":
+                    $ret=$this->mysqlBackupAsQuery();
+                    if(!$ret) {
+                        $this->sendNotification("Резервное копирование mysql (mysqldump) завершилось с ошибкой");
+                    }
                     break;
                 case "add_destination":
                     $this->pushLog("Введите тип удаленного хранилища:");
