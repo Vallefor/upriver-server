@@ -2263,6 +2263,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     {
         if($this->isBackupLocked()) {
             $this->pushLog("Резервное копирование заблокировано (может оно в процессе?)", "red");
+            $this->sendNotification("Резервное копирование заблокировано: существует backup.lock (возможно, предыдущий запуск завис)");
             return;
         }
         register_shutdown_function([$this, "shutdown"]);

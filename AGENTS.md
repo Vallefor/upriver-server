@@ -44,7 +44,7 @@
 - `data/nginx/conf.d/` — SSL server-блоки, генерируются командой `certbot add`.
 - `data/certbot/` — сертификаты Let's Encrypt и webroot для ACME.
 - `data/mysql/`, `data/mongo/`, `data/elasticsearch/`, `data/rabbitmq/`, `data/redis/` — данные СУБД.
-- `data/backup/db/mysql/{full,incr1..incr3}` — локальные копии xtrabackup (полная + до 3 инкрементальных, затем цикл сбрасывается).
+- `data/backup/db/mysql/{full,incr1..incr24}` — локальные копии xtrabackup (полная + до 24 инкрементальных, затем цикл сбрасывается).
 - `data/hb_cache/` — конфиг и кэш Hashbackup (`dest.conf`, `key.conf`).
 - `data.json`, `backup.lock` — служебные файлы скрипта (throttling периодических задач, блокировка бекапа).
 - `disaster_restore.php` — генерируется после первого бекапа; самодостаточный скрипт восстановления сервера с нуля (в git не входит).
