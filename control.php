@@ -1516,6 +1516,24 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     {
         $this->pushLog("SSH!");
     }
+    private function initDirectory()
+    {
+        $this->pushLog("Directory!");
+        $this->pushLog("Введите название хранилища (любую строку)\n\r[по умолчанию: directory]");
+        $name=readline("")?:"directory";
+
+        $this->pushLog("Введите путь к директории (hb будет копировать в неё архивы):");
+        $dir=readline("Директория:");
+        $this->isBlankError($dir);
+
+        $fullCfg=[
+            "destname {$name}",
+            "type dir",
+            "dir {$dir}",
+        ];
+
+        $this->addDestination($fullCfg);
+    }
     private function initHbCache()
     {
         if(!$this->isDir($this->hbDir)) {
@@ -2532,6 +2550,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                     $this->pushLog("1 - ssh");
                     $this->pushLog("2 - backblaze b2");
                     $this->pushLog("3 - yandex cloud");
+                    $this->pushLog("4 - directory");
 
                     $type = readline("Хранилище: ");
                     switch ($type) {
@@ -2543,6 +2562,9 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                             break;
                         case "3":
                             $this->initYandex();
+                            break;
+                        case "4":
+                            $this->initDirectory();
                             break;
                     }
 
