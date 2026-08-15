@@ -1426,7 +1426,7 @@ class DockerUpriverServerMysql extends DockerUpriverServerBase
 
 class DockerUpriverServerBackup extends DockerUpriverServerBase {
 
-    private $maxIncrBackups=3;
+    private $maxIncrBackups=24;
     private bool $lastMysqlBackupWasFull=false;
     private string $hbDir="data/hb_cache";
     private DockerUpriverServerNotify $notifier;
