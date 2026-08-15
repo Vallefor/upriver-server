@@ -1622,18 +1622,29 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         $full="data/backup/db/mysql/full";
         $sequence[]=[
             "target"=>$this->localDirToContainerDir($full),
-            "params"=>"--apply-log-only"
+            "params"=>$this->isDir("data/backup/db/mysql/incr1")?"--apply-log-only":""
         ];
+        $gap=false;
         for($i=1;$i<=$this->maxIncrBackups;$i++) {
             $curIncr="data/backup/db/mysql/incr{$i}";
             $nextIncr="data/backup/db/mysql/incr".($i+1);
-            if($this->isDir($curIncr)) {
-                $sequence[]=[
-                    "target"=>$this->localDirToContainerDir($full),
-                    "incr"=>$this->localDirToContainerDir($curIncr),
-                    "params"=>$this->isDir($nextIncr)?"--apply-log-only":"",
-                ];
+            if(!$this->isDir($curIncr)) {
+                $gap=true;
+                continue;
             }
+            if($gap) {
+                $this->pushLog("Цепочка инкрементальных бекапов повреждена: {$curIncr} есть, а предыдущей части нет. Восстановление этой версии невозможно","red");
+                return [];
+            }
+            if(!$this->isFile("{$curIncr}/xtrabackup_checkpoints")) {
+                $this->pushLog("Инкрементальная часть {$curIncr} повреждена (нет xtrabackup_checkpoints) — файлы этой версии, вероятно, были вырезаны retain-ом. Восстановление этой версии невозможно","red");
+                return [];
+            }
+            $sequence[]=[
+                "target"=>$this->localDirToContainerDir($full),
+                "incr"=>$this->localDirToContainerDir($curIncr),
+                "params"=>$this->isDir($nextIncr)?"--apply-log-only":"",
+            ];
         }
         return $sequence;
     }
@@ -1654,10 +1665,10 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             if ($isRunning) {
                 $this->pushLog("Контейнер в mysql запущен. Останавливаю.");
                 $this->shellExec("docker compose stop db", false);
-                $this->shellExec("rm -rf data/mysql/data/*");
             }
+            $this->shellExec("rm -rf data/mysql/data/*");
         }
-        $res=$this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --copy-back --target-dir=/backup/full ".($preview?"--datadir=/var/lib/mysql_preview":""), false);
+        $res=$this->shellExec("docker compose run --rm --remove-orphans dbbackup xtrabackup --copy-back --target-dir=/backup/full ".($preview?"--datadir=/var/lib/mysql_preview":"--datadir=/var/lib/mysql"), false);
         if($res->isOk()) {
             $this->pushLog("Восстановление mysql успешно завершено","green");
             if(!$preview) {
@@ -1677,6 +1688,10 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     public function mysqlPrepareBackup(): bool
     {
         $sequence=$this->getPrepareSequence();
+        if(empty($sequence)) {
+            $this->pushLog("Подготовка бекапа mysql прервана: цепочка бекапов повреждена","red");
+            return false;
+        }
         foreach ($sequence as $part) {
             //xtrabackup --prepare --apply-log-only --target-dir=/data/backups/base \
             //--incremental-dir=/data/backups/inc1
@@ -1684,7 +1699,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             $addLog=" 1> {$log} 2> {$log}";
             if(!empty($part["incr"])) {
                 $this->pushLog("накатываю инкрементальную часть {$part["incr"]}");
-                $ret = $this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --prepare {$part["params"]} --target-dir={$part["target"]} --incremental-dir={$part["incr"]} {$addLog}", false);
+                $ret = $this->shellExec("docker compose run --rm --remove-orphans dbbackup xtrabackup --prepare {$part["params"]} --target-dir={$part["target"]} --incremental-dir={$part["incr"]} {$addLog}", false);
                 if ($ret->isOk()) {
                     $this->pushLog("Успешно накатили {$part["incr"]}", "green");
                 } else {
@@ -1695,7 +1710,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
                 }
             } else {
                 $this->pushLog("Подготавливаю главную часть {$part["target"]}");
-                $ret = $this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --prepare {$part["params"]} --target-dir={$part["target"]}  {$addLog}", false);
+                $ret = $this->shellExec("docker compose run --rm --remove-orphans dbbackup xtrabackup --prepare {$part["params"]} --target-dir={$part["target"]}  {$addLog}", false);
                 if ($ret->isOk()) {
                     $this->pushLog("Успешно подготовили {$part["target"]}", "green");
                 } else {
@@ -1732,7 +1747,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             $this->pushLog("Запускаю инкрементальное резервное копирование при помощи xtrabackup. Лог тут: {$xtraBackupLog}");
             $this->lastMysqlBackupWasFull=false;
 
-            $res = $this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir={$nextBackupDirContainer} --incremental-basedir={$lastBackupContainer} {$toLog}", true);
+            $res = $this->shellExec("docker compose run --rm --remove-orphans dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir={$nextBackupDirContainer} --incremental-basedir={$lastBackupContainer} {$toLog}", true);
             if($res->isOk()) {
                 $backupLog = file_get_contents($xtraBackupLog);
                 if (mb_strpos($backupLog, "completed OK!") !== false) {
@@ -1754,7 +1769,7 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
 //            $this->shellExec("rm -rf data/backup/db/mysql/full/*");
             $this->pushLog("Запускаю резервное копирование при помощи xtrabackup. Лог тут: {$xtraBackupLog}");
             $this->lastMysqlBackupWasFull=true;
-            $res = $this->shellExec("docker compose run --remove-orphans dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir=/backup/full 1> {$xtraBackupLog} 2> {$xtraBackupLog}", false);
+            $res = $this->shellExec("docker compose run --rm --remove-orphans dbbackup xtrabackup --user=root --password={$env["MYSQL_ROOT_PASSWORD"]} --backup --target-dir=/backup/full 1> {$xtraBackupLog} 2> {$xtraBackupLog}", false);
             if (!$res->isOk()) {
                 $backupLog = file_get_contents($xtraBackupLog);
                 $this->pushLog($backupLog);
@@ -2131,7 +2146,15 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         if($res->isOk()) {
             $this->pushLog("Резервное копирование файлов успешно завершено","green");
             $this->pushLog("Начинаю retain");
-            $res=$this->shellExec("./hb retain -c {$this->hbDir} -s1h7d4w3m {$toLogAppend}");
+            // retain по расписанию (-s) работает пофайлово: вырезает отдельные файлы из старых версий.
+            // Сеты xtrabackup/mongodump в data/backup атомарны на уровне директории, поэтому для них
+            // отдельный retain по времени (-t): все копии внутри окна хранятся целиком.
+            $retainList=array_map(fn($p)=>__DIR__."/{$p}", array_diff($backupList, ["data/backup"]));
+            $retainDirs=implode(" ", $retainList);
+            $res=$this->shellExec("./hb retain -c {$this->hbDir} -s1h7d4w3m {$retainDirs} {$toLogAppend}");
+            if($res->isOk()) {
+                $res=$this->shellExec("./hb retain -c {$this->hbDir} -t6m ".__DIR__."/data/backup {$toLogAppend}");
+            }
             if($res->isOk()) {
                 $this->pushLog("Операция retain успешно завершена","green");
             } else {

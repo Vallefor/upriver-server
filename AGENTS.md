@@ -31,7 +31,8 @@
   - `redis` — DragonflyDB (redis-совместимый), конфиг из `data/redis/conf/redis.conf`.
   - `memcached`, `rabbitmq` (с management на `127.0.0.1:15672`), `mongo` (replica set `upriver`, порт `127.0.0.1:27017`), `elastic` — Elasticsearch 7.11.1 с русским hunspell.
   - `certbot` — certbot с DNS-плагинами (cloudflare, route53 и др.); авто-renew каждые 12 часов.
-- **Резервное копирование**: [Hashbackup](https://hashbackup.com/) (бинарь `./hb` скачивается скриптом) + XtraBackup для MySQL + mongodump для Mongo. Удалённое хранилище — Yandex Cloud S3 (ssh/b2 заявлены в меню, но не реализованы).
+- **Резервное копирование**: [Hashbackup](https://hashbackup.com/) (бинарь `./hb` скачивается скриптом) + XtraBackup для MySQL + mongodump для Mongo. Удалённое хранилище — Yandex Cloud S3 или локальная директория (ssh/b2 заявлены в меню, но не реализованы).
+- **Retain (ротация версий hb)**: запускается в конце `backup backup` двумя командами. Для обычных файлов — `hb retain -s1h7d4w3m` (пофайловое хранение версий). Для `data/backup` (сеты xtrabackup/mongodump) — отдельный `hb retain -t6m`: сет атомарен на уровне директории, а пофайловый `-s` вырезает отдельные файлы из старых версий и незаметно ломает восстановление (пути `full/incrN/*` переиспользуются каждым циклом, и hb считает файлы разных циклов «версиями одного файла»). `-t6m` хранит все сеты целиком 6 месяцев.
 - **Уведомления**: Discord webhook (настраивается `./control.php notify discord setup`).
 
 ## Архитектура runtime
@@ -129,4 +130,4 @@
 - `prepare` для `php8` chown'ит crontab в группу `systemd-timesync` — привязка к Debian-окружению.
 - SSL-сертификат по умолчанию (`nginx.key`/`nginx.crt`) самоподписанный, генерируется на 10 лет; dhparam генерируется один раз и переиспользуется.
 - Команда `vhosts` задекларирована в диспетчере, но не реализована.
-- Хранилища бекапов ssh и Backblaze B2 в меню `backup add_destination` есть, но их обработчики (`initSsh`, `initB2`) — заглушки; реально работает только Yandex Cloud.
+- Хранилища бекапов ssh и Backblaze B2 в меню `backup add_destination` есть, но их обработчики (`initSsh`, `initB2`) — заглушки; реально работают Yandex Cloud и directory (hb `type dir`).
