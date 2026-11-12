@@ -1723,6 +1723,11 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         }
         return true;
     }
+    public function removeExitedRunContainers(): void
+    {
+        $this->pushLog("Удаляю завершившиеся контейнеры docker compose run");
+        $this->shellExec("docker ps -aq --filter status=exited --filter name=-run- | xargs -r docker rm", false);
+    }
     public function mysqlBackup(): bool
     {
         $incrMaxNums=7;
@@ -2256,6 +2261,9 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     }
     public function shutdown()
     {
+        if(($this->args[1] ?? "") === "backup") {
+            $this->removeExitedRunContainers();
+        }
         $this->unlockBackup();
         $this->pushLog("Пока!","green");
     }
@@ -2264,6 +2272,9 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         if($this->isBackupLocked()) {
             $this->pushLog("Резервное копирование заблокировано (может оно в процессе?)", "red");
             $this->sendNotification("Резервное копирование заблокировано: существует backup.lock (возможно, предыдущий запуск завис)");
+            if(($this->args[1] ?? "") === "backup") {
+                $this->removeExitedRunContainers();
+            }
             return;
         }
         register_shutdown_function([$this, "shutdown"]);
