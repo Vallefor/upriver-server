@@ -1883,6 +1883,9 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
     }
     public function mysqlBackupAsQuery(): bool
     {
+        // Битрикс при импорте из 1С пересоздаёт эту временную таблицу. mysqldump
+        // с --single-transaction тогда падает с Error 1412, а в бэкапе таблица не нужна.
+        $ignoreTables=["b_xml_tree_import_1c"];
         $targetDir="data/backup/db/mysql_as_query";
         $dumpFile="{$targetDir}/_dump.sql";
         $logFile="last_mysql_as_query_backup.log";
@@ -1906,10 +1909,14 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
         }
         $skip=["information_schema","performance_schema","mysql","sys"];
         $dbs=[];
+        $ignoreFlags=[];
         foreach($res->getArrRet() as $dbName) {
             $dbName=trim($dbName);
             if($dbName!=="" && !in_array($dbName, $skip) && preg_match('/^[A-Za-z0-9_$]+$/', $dbName)) {
                 $dbs[]=escapeshellarg($dbName);
+                foreach($ignoreTables as $table) {
+                    $ignoreFlags[]="--ignore-table=".escapeshellarg($dbName.".".$table);
+                }
             }
         }
         if(empty($dbs)) {
@@ -1917,9 +1924,11 @@ class DockerUpriverServerBackup extends DockerUpriverServerBase {
             return false;
         }
         $dbList=implode(" ", $dbs);
+        $ignoreList=implode(" ", $ignoreFlags);
 
         $this->pushLog("Запускаю резервное копирование mysql через mysqldump. Лог тут: {$logFile}");
-        $res=$this->shellExec("docker compose exec -T db mysqldump --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} --single-transaction --databases {$dbList} 1> {$dumpFile} 2> {$logFile}", false);
+        $this->pushLog("Из дампа исключены таблицы: ".implode(", ", $ignoreTables));
+        $res=$this->shellExec("docker compose exec -T db mysqldump --host=127.0.0.1 -u root -p{$env["MYSQL_ROOT_PASSWORD"]} --single-transaction {$ignoreList} --databases {$dbList} 1> {$dumpFile} 2> {$logFile}", false);
         if(!$res->isOk() || !$this->isFile($dumpFile) || !filesize($dumpFile)) {
             if($this->isFile($logFile)) {
                 $this->pushLog(file_get_contents($logFile));
