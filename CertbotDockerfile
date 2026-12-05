@@ -5,28 +5,21 @@ ARG PIP_INDEX_URL=""
 RUN set -eu; \
     INDEX_URL="${PIP_INDEX_URL}"; \
     if [ -z "$INDEX_URL" ]; then \
-        INDEX_URL=$(python3 -c '
-import time, urllib.request
-mirrors = [
-    "https://pypi.org/simple/",
-    "https://mirrors.aliyun.com/pypi/simple/",
-    "https://pypi.mirrors.ustc.edu.cn/simple/",
-    "https://pypi.tuna.tsinghua.edu.cn/simple/",
-]
-best_url, best_t = "https://pypi.org/simple/", 999.0
-for m in mirrors:
-    t0 = time.monotonic()
-    try:
-        req = urllib.request.Request(m + "certbot-dns-cloudflare/", headers={"User-Agent": "pip"})
-        with urllib.request.urlopen(req, timeout=4) as r:
-            r.read(4096)
-        dt = time.monotonic() - t0
-        if dt < best_t:
-            best_t, best_url = dt, m
-    except Exception:
-        pass
-print(best_url)
-'); \
+        BEST_URL="https://pypi.org/simple/"; \
+        BEST_MS=999999; \
+        for m in \
+            https://pypi.org/simple/ \
+            https://mirrors.aliyun.com/pypi/simple/ \
+            https://pypi.mirrors.ustc.edu.cn/simple/ \
+            https://pypi.tuna.tsinghua.edu.cn/simple/; do \
+            ms=$(python3 -c 'import sys,time,urllib.request; t0=time.monotonic(); req=urllib.request.Request(sys.argv[1]+"certbot-dns-cloudflare/",headers={"User-Agent":"pip"}); urllib.request.urlopen(req,timeout=4).read(4096); print(int((time.monotonic()-t0)*1000))' "$m" 2>/dev/null || echo 999999); \
+            echo "  PyPI mirror ${m}: ${ms} ms" >&2; \
+            if [ "$ms" -lt "$BEST_MS" ]; then \
+                BEST_MS="$ms"; \
+                BEST_URL="$m"; \
+            fi; \
+        done; \
+        INDEX_URL="$BEST_URL"; \
     fi; \
     echo "Selected PyPI mirror: ${INDEX_URL}"; \
     pip3 install --no-cache-dir --retries 10 --timeout 30 -i "${INDEX_URL}" --upgrade pip && \
