@@ -864,17 +864,24 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
         $this->pushLog("Пробую запустить контейнер {$code}");
         $ret=$this->shellExec("docker compose up -d {$code}", false);
         if($ret->isOk()) {
+            $env = $this->getEnvData();
             $wait=120;
             while($wait>0) {
                 $this->pushLog("Жду {$wait}");
                 $wait--;
-                sleep(1);
+                sleep(2);
                 $ret = $this->shellExec("docker compose ps --format json", false, true);
                 $arr = $ret->getArrRet();
                 foreach ($arr as $json) {
                     $decoded = json_decode($json, true);
                     if (!empty($decoded) && $decoded["Service"] === $code) {
                         if ($decoded["State"] === "running") {
+                            if ($code === "db") {
+                                $ping = $this->shellExec("docker compose exec -T -e MYSQL_PWD='{$env["MYSQL_ROOT_PASSWORD"]}' db mysqladmin ping -h 127.0.0.1 -uroot --silent", false, true);
+                                if (!$ping->isOk()) {
+                                    continue;
+                                }
+                            }
                             $this->pushLog("С контейнером [{$code}] все в порядке", "green");
                             $this->shellExec("docker compose --profile main down");
                             return true;
