@@ -2,5 +2,5 @@ FROM elasticsearch:7.11.1
 
 RUN mkdir -p /usr/share/elasticsearch/config/hunspell/ru
 RUN cd /usr/share/elasticsearch/config/hunspell/ru && \
-        curl -LJO https://raw.githubusercontent.com/elastic/hunspell/master/dicts/ru/ru.aff && \
-        curl -LJO https://raw.githubusercontent.com/elastic/hunspell/master/dicts/ru/ru.dic
+        curl -fLJO --retry 5 --retry-delay 2 --connect-timeout 10 https://raw.githubusercontent.com/elastic/hunspell/master/dicts/ru/ru.aff && \
+        curl -fLJO --retry 5 --retry-delay 2 --connect-timeout 10 https://raw.githubusercontent.com/elastic/hunspell/master/dicts/ru/ru.dic

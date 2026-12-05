@@ -1,14 +1,45 @@
 FROM certbot/certbot
-RUN pip3 install --upgrade pip
-RUN pip3 install certbot-dns-cloudflare
-RUN pip3 install certbot-dns-cloudxns
-RUN pip3 install certbot-dns-digitalocean
-RUN pip3 install certbot-dns-dnsimple
-RUN pip3 install certbot-dns-dnsmadeeasy
-RUN pip3 install certbot-dns-google
-RUN pip3 install certbot-dns-linode
-RUN pip3 install certbot-dns-luadns
-RUN pip3 install certbot-dns-nsone
-RUN pip3 install certbot-dns-ovh
-RUN pip3 install certbot-dns-rfc2136
-RUN pip3 install certbot-dns-route53
+
+ARG PIP_INDEX_URL=""
+
+RUN set -eu; \
+    INDEX_URL="${PIP_INDEX_URL}"; \
+    if [ -z "$INDEX_URL" ]; then \
+        INDEX_URL=$(python3 -c '
+import time, urllib.request
+mirrors = [
+    "https://pypi.org/simple/",
+    "https://mirrors.aliyun.com/pypi/simple/",
+    "https://pypi.mirrors.ustc.edu.cn/simple/",
+    "https://pypi.tuna.tsinghua.edu.cn/simple/",
+]
+best_url, best_t = "https://pypi.org/simple/", 999.0
+for m in mirrors:
+    t0 = time.monotonic()
+    try:
+        req = urllib.request.Request(m + "certbot-dns-cloudflare/", headers={"User-Agent": "pip"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            r.read(4096)
+        dt = time.monotonic() - t0
+        if dt < best_t:
+            best_t, best_url = dt, m
+    except Exception:
+        pass
+print(best_url)
+'); \
+    fi; \
+    echo "Selected PyPI mirror: ${INDEX_URL}"; \
+    pip3 install --no-cache-dir --retries 10 --timeout 30 -i "${INDEX_URL}" --upgrade pip && \
+    pip3 install --no-cache-dir --retries 10 --timeout 30 -i "${INDEX_URL}" \
+        certbot-dns-cloudflare \
+        certbot-dns-cloudxns \
+        certbot-dns-digitalocean \
+        certbot-dns-dnsimple \
+        certbot-dns-dnsmadeeasy \
+        certbot-dns-google \
+        certbot-dns-linode \
+        certbot-dns-luadns \
+        certbot-dns-nsone \
+        certbot-dns-ovh \
+        certbot-dns-rfc2136 \
+        certbot-dns-route53
