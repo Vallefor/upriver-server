@@ -12,8 +12,10 @@ usermod -a -G sudo vallefor
 Логинимся под созданным пользователем
 ## Зависимости
 ```shell
-sudo apt install sudo curl php php-mbstring php-curl fuse mariadb-client ncdu htop git
+sudo apt install sudo curl php-cli php-mbstring php-curl fuse3 mariadb-client ncdu htop git
 ```
+> Важно ставить именно `php-cli`, а не метапакет `php`, чтобы apt не подтянул `apache2` и не занял 80-й порт.
+
 ## zsh
 По желанию. Можно не ставить.
 ```shell
@@ -24,7 +26,7 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/too
 # Подготовка
 Выполнить скрипт подготовки контейнеров
 ```shell
-git clone git@github.com:Vallefor/upriver-server.git
+git clone https://github.com/Vallefor/upriver-server.git
 cd upriver-server
 ./control.php prepare
 ```
@@ -46,10 +48,10 @@ cd upriver-server
 ### Создание mysql базы 
 ```shell
 # создаем базу данных
-./controll.php db db add host1
+./control.php db db add host1
 
 # создаем юзера для базы данных 
-./controll.php db user add host1_user host1 
+./control.php db user add host1_user host1 
 ```
 ### Создание виртуального хоста для nginx и получение сертификата
 ```shell
@@ -70,10 +72,10 @@ mkdir data/vhosts/host1.example.com
 ```shell
 # Добавляем удаленное хранилище
 # Пока поддерживается только yandex cloud
-./controll.php backup add_destination
+./control.php backup add_destination
 
 # Делаем первый бекап и смотрим, чтоб не было ошибок
-./controll.php backup backup 
+./control.php backup backup 
 ```
 После первого бекапа - создается файл `disaster_restore.php` - он будет необходим для восстановления бекапа, если умер жесткий диск (либо вы просто переезжаете на другой сервер)
 

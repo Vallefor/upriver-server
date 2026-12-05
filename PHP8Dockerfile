@@ -1,4 +1,55 @@
 FROM php:8.3.36-fpm-trixie
+
+ARG DEBIAN_MIRROR=""
+ARG DEBIAN_SECURITY_MIRROR=""
+
+# Автоматический выбор самого быстрого зеркала Debian и настройка таймаутов apt
+RUN set -eu; \
+    printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+        > /etc/apt/apt.conf.d/99upriver-network; \
+    pick_mirror() { \
+        suffix="$1"; shift; \
+        best_url=""; best_speed=0; \
+        for url in "$@"; do \
+            if sp=$(curl -fsSL --connect-timeout 2 --max-time 4 -r 0-524287 -o /dev/null -w '%{speed_download}' "${url}/${suffix}" 2>/dev/null); then \
+                sp=${sp%%.*}; \
+            else \
+                sp=0; \
+            fi; \
+            case "$sp" in ""|*[!0-9]*) sp=0 ;; esac; \
+            echo "  mirror ${url}: ${sp} B/s" >&2; \
+            if [ "$sp" -gt "$best_speed" ]; then \
+                best_speed="$sp"; \
+                best_url="$url"; \
+            fi; \
+        done; \
+        echo "$best_url"; \
+    }; \
+    MAIN_MIRROR="${DEBIAN_MIRROR}"; \
+    if [ -z "$MAIN_MIRROR" ]; then \
+        MAIN_MIRROR=$(pick_mirror "dists/trixie/main/binary-amd64/Packages.xz" \
+            http://deb.debian.org/debian \
+            http://mirror.yandex.ru/debian \
+            http://mirror.truenetwork.ru/debian \
+            http://ftp.de.debian.org/debian \
+            http://ftp.nl.debian.org/debian \
+            http://ftp.fi.debian.org/debian \
+            http://ftp.us.debian.org/debian); \
+    fi; \
+    SEC_MIRROR="${DEBIAN_SECURITY_MIRROR}"; \
+    if [ -z "$SEC_MIRROR" ]; then \
+        SEC_MIRROR=$(pick_mirror "dists/trixie-security/main/binary-amd64/Packages.xz" \
+            http://deb.debian.org/debian-security \
+            http://mirror.yandex.ru/debian-security \
+            http://mirror.truenetwork.ru/debian-security \
+            http://mirror.mephi.ru/debian-security \
+            http://ftp.de.debian.org/debian-security \
+            http://security.debian.org/debian-security); \
+    fi; \
+    [ -n "$MAIN_MIRROR" ] && sed -i "s|http://deb.debian.org/debian$|${MAIN_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    [ -n "$SEC_MIRROR" ] && sed -i "s|http://deb.debian.org/debian-security$|${SEC_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    echo "Selected Debian mirror: ${MAIN_MIRROR:-default}; security: ${SEC_MIRROR:-default}"
+
 RUN apt-get update && apt-get install -y \
         libfreetype6-dev \
         libjpeg62-turbo-dev \

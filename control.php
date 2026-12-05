@@ -574,19 +574,26 @@ class DockerUpriverServerPreparer extends DockerUpriverServerBase
             }
         }
         if($success) {
-            if (!$this->isFile("/usr/local/lib/docker/cli-plugins/docker-compose")) {
-                $this->pushLog("Устанавливаю docker compose plugin", "green");
-                $this->mkdir("/usr/local/lib/docker/cli-plugins");
-                $res = $this->shellExec("curl -SL https://github.com/docker/compose/releases/download/v2.29.1/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose");
-                if (!$res->isOk()) {
-                    $success = false;
-                } else {
-                    $success = true;
-                    $this->shellExec("chmod +x /usr/local/lib/docker/cli-plugins/docker-compose");
-                }
-            } else {
+            $composeCheck = $this->shellExec("docker compose version", false);
+            if ($composeCheck->isOk()) {
                 $success = true;
                 $this->pushLog("docker compose plugin уже установлен", "green");
+            } else {
+                $this->pushLog("Устанавливаю docker compose plugin", "green");
+                $this->mkdir("/usr/local/lib/docker/cli-plugins");
+                $tmpPlugin = "/usr/local/lib/docker/cli-plugins/docker-compose.tmp";
+                $targetPlugin = "/usr/local/lib/docker/cli-plugins/docker-compose";
+                $res = $this->shellExec("curl -fSL https://github.com/docker/compose/releases/download/v2.29.1/docker-compose-linux-x86_64 -o {$tmpPlugin}");
+                if (!$res->isOk()) {
+                    if ($this->isFile($tmpPlugin)) {
+                        unlink($tmpPlugin);
+                    }
+                    $success = false;
+                } else {
+                    rename($tmpPlugin, $targetPlugin);
+                    $this->shellExec("chmod +x {$targetPlugin}");
+                    $success = true;
+                }
             }
         }
 
